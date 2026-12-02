@@ -17,3 +17,7 @@ Our own add-on firmware for a Canon EOS Rebel T3i (600D, DIGIC 4) that makes it 
 - Recipes are camera + film pairings (film = color/grain/halation; camera = crispness/vignette + a subtle nod in the shooting screen, not a full reskin).
 - Starter three: Leica M6 + Kodak Tri-X (B&W), Canon AE-1 + Kodak Portra 400 (warm color), Fuji + Fujicolor Pro 400H/Superia (cool greens). Brand names are personal-use only; rename if ever published.
 - Success target: >=70% of kept photos used straight from camera JPEG in first month (revisit after).
+
+## Decisions (mbito "your picks", 2026-12-02 00:08)
+Ada (architecture §12): D1 YES start from ML minimal/hello-world + 600D stubs behind src/plat/ (GPLv2 accepted; swap later possible). D2 YES one ROM dump on sacrificial body. D3 if body is fw 1.0.3: ADAPT our code, never downgrade. D4 YES background darkroom + "Develop now"; ungrained review preview acceptable (show a "developing" cue). D5 OUR-KEY = DOWN arrow (Picture Style key). D6 NO ungrained JPEG copies. D7 Canon tone curves via EOS Utility: LATER.
+Otis (ui-inventory): OUR-KEY = down arrow (not DISP). Canon-menu drift: keep user's change, show "modified", re-apply on re-pick. Review time Off: force >=2 s on boot/apply, tell once. Recipes may use User Def 1-3 (snapshot ORIG.CFG, restore in Settings). No/bad recipe: plain Canon with clear "no recipe" state, no silent fallback.
