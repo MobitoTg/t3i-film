@@ -1,6 +1,6 @@
 # t3i-film: technical architecture and build plan
 
-Author: Ada (tech lead). Date: 2026-12-01. Status: proposal, needs the decisions in section 12.
+Author: Ada (tech lead). Date: 2026-12-01, colour pipeline revised 2026-12-02. Status: proposal, needs the decisions in section 12.
 Inputs: `README.md` (requirements and the 2026-12-01 23:52 decisions). The product side is in `docs/vision.md` (Juno), which was written in parallel and not read for this doc.
 
 ---
@@ -8,7 +8,12 @@ Inputs: `README.md` (requirements and the 2026-12-01 23:52 decisions). The produ
 ## 0. Recommendation in brief
 
 - **Base:** start from Magic Lantern's `minimal/hello-world` target for the 600D. It gives us ML's boot loader, the 600D 1.0.2 stub addresses, and the DryOS headers, but none of ML's features. Every feature is ours, written behind our own platform layer (`plat_*`). The consequence is that the binary is GPLv2. That costs nothing while it stays private, and it matters only if mbito ever hands the binary to anyone. This goes beyond the README's line "only borrowed piece: the bootflag installer", so mbito has to sign off on it (D1).
-- **Recipes:** apply color, contrast, saturation, sharpness, WB and WB shift natively, through Canon Picture Style, WB and WB-shift properties. That makes them free, instant, and visible in live view and video. Grain and halation are the only post-processing. They run on the CPU against the JPEG only, in the DCT (compressed) domain, from a low-priority background "darkroom" queue that yields to the camera whenever you touch it.
+- **Color (revised 2026-12-02, section 5):** a layered pipeline.
+  1. **DIGIC hardware does the heavy lifting.** It applies the stock controls plus **our own generated Picture Style blobs**: film tone curves and up to 100 hue/saturation/luminosity shifts. This costs zero lag and shows in live view and video.
+  2. **A background "darkroom" CPU pass on the JPEG only.** It always adds grain and halation (5-15 s per image). Recipes that need more get an optional residual 3D-LUT and split-tone "finish" (35-70 s per image).
+  3. **The RAW is never touched.** It can be developed with the same recipe on the PC later. We do not develop RAW in camera (1-3 min per image).
+
+  Loading our own styles from the card has no public precedent and needs a reverse-engineering spike (S1). The fallback is EOS Utility over USB, with three slots.
 - **Safety:** the only persistent change to the camera is the bootflag, set once on the sacrificial body. We never write flash. Every property write goes through a whitelist with length and range checks. mbito's own T3i never runs any installer.
 
 ---
@@ -176,57 +181,220 @@ SD card (FAT32, bootable bytes)          Camera RAM (DryOS)
 
 ---
 
-## 5. How each recipe field is realized
+## 5. Color pipeline: film emulation in layers (revised 2026-12-02)
 
-### 5.1 Native fields
+mbito's challenge is that Canon's stock controls (Picture Style sliders at ±4, WB shift at ±9) cannot reproduce high-end film looks. He is right. They change global contrast, saturation and hue, but cannot express:
+- a film tone curve (toe and shoulder);
+- per-hue shifts (for example, greens toward olive, skin toward warm, blues toward cyan);
+- split toning (cool shadows, warm highlights);
+- cross-channel behaviour.
 
-Each field is applied through a Canon property. The camera applies it in hardware, so it is free and it also shows in live view and video.
+**The design principle:** do the big moves in the DIGIC hardware, which works before 8-bit rounding, has zero lag and shows in live view and video. Only the parts hardware cannot do go to the CPU, and only as small residual corrections, so 8-bit banding stays invisible.
 
-| Recipe field | Mechanism | Range (Canon 600D) | Live view / video |
+### 5.1 The three options evaluated
+
+#### Option 1: custom Picture Style files in User Def 1-3 (DIGIC hardware)
+
+**What a style can hold** (Canon PSE manual [8]):
+- an RGB tone curve of up to 10 points;
+- a luminosity curve;
+- six-colour-axis adjustments;
+- up to **100 "specific colours"**, each with its own hue, saturation and luminosity shift;
+- the base sharpness, contrast, saturation and tone sliders.
+
+PF2 files cannot store the RGB tone curve or the six-axis edits; only PF3 can. That is enough to express most of a film stock's colour response, but not grain, halation or a full 3D LUT.
+
+**Evidence that it works on the 600D:**
+- Technicolor CineStyle, a PF2 file, was widely installed on the T3i/600D through **EOS Utility 2.10 or later** with the mode dial on M. It works for stills and video [9].
+- Canon's PTP property map (libgphoto2) exposes `PictureStyleUserSet1..3` (`0xD160-62`) and `PictureStyleParam1..3` (`0xD170-72`). These are the likely carriers EOS Utility writes over USB [10].
+
+**Can our code load a style from the card itself?**
+- **No public implementation exists.** I found nothing in ML's source or forum, nor elsewhere, that loads PF2/PF3 files from the card. ML only touches the base style and slider properties (`PROP_PICSTYLE_OF_USERDEFn`, `PROP_PICSTYLE_SETTINGS_*`) [3].
+- **Canon's supported path is EOS Utility over USB** (2.x for this body; whether EU3 supports the 600D is unverified). EOS Utility runs on Windows or macOS only.
+- **It is feasible in principle.** Whatever EOS Utility sends ends up in a DryOS property that persists in NVRAM. If we identify that property and its blob format on the ROM dump and on the body, our code could write it from the card. That would remove the three-slot limit: each recipe could carry its own style, swapped in when the recipe is selected.
+
+**Is the format documented?**
+- **No.** Canon documents PF2/PF3 only at the user level.
+- An ML forum thread (2015-16) reports partial reverse engineering [11]:
+  - PF3 is XOR-obfuscated except for the first 12 bytes, possibly with a 512-byte period.
+  - The tone-curve blocks are protected by a checksum that someone re-computed with a Java tool.
+  - PF3 has an "editing lock" byte.
+- A 2025-26 community catalogue mentions internal tags such as `0x40001023` for selective-colour tables [12]. That is low-confidence evidence, from a README rather than a specification.
+- **Conclusion: generating our own styles means reverse engineering.** The cheaper target is probably the **camera-side blob**, not the PF2/PF3 file, because the camera-side format is what we must write anyway. (Spike S1 below.)
+
+**Persistence and brick risk:**
+- The style blob persists in NVRAM, like any Canon property.
+- **Expected failure:** a malformed blob gives wrong colours.
+- **Worst case:** the image pipeline asserts on every LV start or capture, which means an ERR loop.
+- **Recovery is unverified.** Canon's "Clear all camera settings" may or may not reset registered user styles, and re-registering a known-good style over USB is the second way out.
+- **Mitigations:**
+  - Only write blobs whose structure and checksum we validate.
+  - The first test is a byte-identical round trip: read the existing blob and write it back unchanged.
+  - Then change only fields we understand.
+  - Sacrificial body only.
+  - QEMU can store the property but cannot run the image pipeline, so QEMU will not catch pipeline crashes.
+
+**Assessment:**
+
+| Quality | Speed | Risk | Size |
 |---|---|---|---|
-| Base color / tone character | Picture Style select (`PROP_PICTURE_STYLE 0x80000028`). The base for User Def 1-3 is set with `PROP_PICSTYLE_OF_USERDEF1..3 0x80000071-73`. | Standard, Portrait, Landscape, Neutral, Faithful, Monochrome, User Def 1-3 | yes / yes |
-| Contrast, saturation, color tone, sharpness | `PROP_PICSTYLE_SETTINGS_USERDEFn 0x8000006E-70` | contrast, saturation and tone -4..+4; sharpness 0..7 | yes / yes |
-| B&W filter and toning | Monochrome style settings | filter N/Ye/Or/R/G; toning N/S/B/P/G | yes / yes |
-| WB | `PROP_WB_MODE_PH 0x8000000D` (AWB, daylight ... Kelvin=9) and `PROP_WB_KELVIN_PH 0x8000000E` | Kelvin 2500-10000 | yes / yes |
-| WB shift | `PROP_WBS_BA 0x80000011` and `PROP_WBS_GM 0x80000010` (signed 8-bit, len 4) | ±9 per axis | yes / yes |
-| Highlights and shadows | `PROP_HTP 0x8000004a` and `PROP_ALO 0x8000003D` | on/off; ALO off/low/std/high | partly / yes |
-| Film curves and 6-axis color (stretch goal) | Picture Style Editor `.PF2` loaded into User Def slots with Canon EOS Utility over USB, from mbito's PC. This is Canon's supported path. | 3 slots | yes / yes |
+| High for colour and tone, at hardware precision | Zero lag | Medium: NVRAM persistence, undocumented format | L (S1 spike) + M (loader) |
 
-- **Recipes own the three User Def slots.** A recipe maps to a base style plus parameters, written to the slot assigned to it. Translated classics land here.
-- **The `.PF2` route gives real tone curves** at zero runtime cost. Loading `.PF2` from the SD card ourselves is undocumented and out of scope unless a later spike finds a safe path.
-- **Pixel-domain color LUTs are not used in v1.** They would need the full decode/encode path, at 4-6x the cost (section 5.3).
+#### Option 2: our own full colour pass in the darkroom (CPU, pixel domain, JPEG only)
 
-### 5.2 Post-capture fields (JPEG only, CPU)
-- **Grain:**
-  - Size (fine, medium, coarse), strength, and a luminance response (more grain in midtones than in clipped whites, as film does).
-  - Mono grain by default. Chroma grain is optional and small.
-  - Applied with a per-image seed, so the result is reproducible.
-- **Halation:** a red/orange glow around highlights above a threshold, with set radius and strength.
-- The CR2 is never modified. The RAW stays clean, which also serves as the safety net.
+**Pipeline, run in strips of 16 lines:**
+1. Huffman decode and IDCT to YCbCr 4:2:2.
+2. Convert to RGB.
+3. Apply a **3D LUT**: 17³ or 33³ entries, int16, tetrahedral interpolation, about 210 KB at 33³.
+4. Apply per-channel curves and split toning (both can be folded into the LUT).
+5. Apply halation in the pixel domain: a ¼-scale highlight mask, blurred, then upsampled and added.
+6. Apply grain in the pixel domain (better shaped than in the DCT domain).
+7. Convert back to YCbCr, FDCT, and quantize with **Canon's own DQT tables**.
+8. Huffman-encode, with all APP/EXIF segments kept.
 
-### 5.3 Engine options for grain and halation
+**Time per 18 MP L-fine image** (estimates, assuming about 200 MHz):
 
-| | P1. Pixel domain (decode, process, re-encode) | P2. DCT domain (**recommended**) | P3. Native only (high ISO, NR off) |
+| Step | Cycles per pixel | Total |
+|---|---|---|
+| Decode | about 80-120 | - |
+| Encode | about 100-150 | - |
+| LUT | about 40-60 | - |
+| Grain and halation | about 20-40 | - |
+| **Total** | **about 250-370** | **about 4.5-6.5 G cycles, or 25-35 s CPU** |
+
+Memory stalls and yielding to the camera should put real wall-clock time at **about 35-70 s per image**. That is 4-6x the DCT-only grain pass (5-15 s). Working memory is **about 1.5 MB**.
+
+**Quality loss:**
+- One extra JPEG generation at Canon's own quantization tables is small; edges show minor ringing at about 1:1 view.
+- The real limit is **8-bit 4:2:2 input**. Strong curves applied after Canon's 8-bit rounding cause banding in skies and gradients.
+- Highlights Canon already clipped cannot be rolled off into a film shoulder.
+
+So Option 2 should only carry **residual** corrections on top of a good hardware base (Option 1), never the whole look.
+
+**Can we drive the DIGIC JPEG encoder (JPCORE) ourselves?**
+- The hardware exists: `JP51` handles JPEG and lossless compression, and is mapped in qemu-eos [4].
+- Canon uses it internally for captures, playback decoding, and the small live-view JPEG streamed over USB (`GetJpegBufForLV`, commented-out stub in the 600D's `stubs.S`) [3].
+- **No public documentation or ML API** exists for encoding an arbitrary full-resolution buffer. ML's silent pictures save YUV or DNG, not JPEG, which is good evidence nobody solved this.
+- A spike could save about 40 % of Option 2's time. It is uncertain, and its failure mode is hangs, not bricks.
+- **Not on the plan of record.** At most, a time-boxed spike after M4b.
+
+**Assessment:**
+
+| Quality | Speed | Risk | Size |
 |---|---|---|---|
-| How | Decode in MCU-row strips, add grain and halation, re-encode (IJG-style codec in C, no FPU) | Entropy-decode the Huffman data to quantized DCT coefficients and add noise there. Grain is shaped by frequency weighting, so coarse grain lives in the low-frequency coefficients; amplitude follows each block's DC (its brightness). Halation is computed from the DC-only 1/8-scale image (648x432), then added back through DC and the lowest AC terms. Then re-encode Huffman. No IDCT/FDCT and no color conversion. | Raise ISO and turn high-ISO noise reduction off |
-| Quality | Best. Arbitrary LUTs are possible. | Good grain. Halation is soft (block-scale, about 8 px), which suits halation. No generation loss: coefficients are touched once and quantization tables are unchanged. | Digital noise, not film grain. Changes exposure. |
-| Time per 18 MP L-fine JPEG (estimated, to be measured in M4) | 30-60 s | **5-15 s** | 0 |
-| Working memory | about 1.5 MB (16-line strips at 5184 px, plus in/out buffers) | **about 1 MB**: 256 KB in, 256 KB out, DC plane 648x432 int16 per component about 0.8 MB, LUTs | 0 |
-| Output size | about the same | +10-30 % (noise adds nonzero coefficients) | n/a |
+| Arbitrary looks (3D LUT, split tone), limited by 8-bit input | 35-70 s per image, background | Low: only touches JPEGs, atomic writes | L |
 
-- **Basis for the estimates (assumptions):**
-  - The ARM946E-S clock is not publicly documented; I assumed about 200 MHz.
-  - An L-fine JPEG is about 6-7 MB, 5184x3456, with 4:2:2 chroma. That is about 0.84 M blocks and about 8-10 M nonzero symbols.
-  - Huffman decode plus encode costs about 80-120 cycles per symbol plus about 150 cycles per block, so P2 is about 1.5-3 G cycles. P1 adds IDCT, FDCT and color conversion at about 150-250 cycles per pixel.
-  - Memory comes from `AllocateMemory` (exmem). We never take SRM capture buffers, because that would block shooting.
-- **The figures are estimates.** M4 includes an on-camera benchmark, and the design does not depend on them, because the darkroom runs in the background either way.
-- **Why P2:** it is 4-6x faster, uses less memory, and has no generation loss.
-- **Open checks for M4:**
-  - Confirm Canon's JPEG uses standard Annex K Huffman tables. If it uses optimized tables, re-encode with standard tables and rewrite the DHT segment.
-  - Confirm 4:2:2 sampling.
-  - Confirm Canon playback accepts the rewritten file. Keeping every APP/EXIF/DQT segment byte-for-byte and only re-entropy-coding the scan minimizes the risk.
+#### Option 3: developing from RAW in camera
 
----
+**Pipeline:**
+1. Decode the CR2's lossless JPEG (14-bit, about 22-25 MB per file): about 40-60 cycles per sample.
+2. Black level, WB and demosaic. A cheap bilinear or edge-aware demosaic costs about 60-200 cycles per pixel.
+3. Camera-to-film matrix, film curve and 3D LUT: about 60-80 cycles per pixel.
+4. Grain and halation.
+5. JPEG encode: about 100-150 cycles per pixel.
+
+**Time:** about 6-10 G cycles, which is **about 1-2 min per image** in the best case. Realistically 2-3 min with card I/O for 25 MB in and yielding. Strip processing keeps memory to a few MB.
+
+**Benefits:**
+- Real highlight headroom (about 1-2 stops above the JPEG clip), which gives a true film shoulder.
+- 14-bit precision, so no banding.
+
+**Costs:**
+- A 1,000-shot card becomes about 30-50 hours of background CPU and significant battery.
+- The demosaic quality we can afford on this CPU is below Canon's own.
+
+ML's precedent: heavy RAW work (Dual ISO via cr2hdr, MLV processing) runs on the PC, not in camera [3].
+
+**Assessment:**
+
+| Quality | Speed | Risk | Size |
+|---|---|---|---|
+| Best possible tone, but weaker demosaic | 1-3 min per image | Low for the camera; battery and backlog are the problem | L+ |
+
+**Not recommended in camera.** The CR2 stays untouched, so the same recipe can be developed at full quality later on the PC (Layer 3).
+
+### 5.2 Recommended layered pipeline
+
+| Layer | What | Where | Lag | Status |
+|---|---|---|---|---|
+| **L1a native controls** | Base style, contrast, saturation, tone, sharpness, WB, WB shift, ALO/HTP; Monochrome filter and toning for B&W | DIGIC hardware, via whitelisted properties | 0 | Plan of record (M3) |
+| **L1b custom film styles** | Our generated style blobs: tone curve plus up to 100 specific colours per film family | DIGIC hardware | 0 | Plan of record, gated on spike S1 (M3b/M3c) |
+| **L2a grain and halation** | DCT-domain pass | CPU darkroom | 5-15 s background | Plan of record (M4) |
+| **L2b colour finish** (per recipe, optional) | Residual 3D LUT, split toning, highlight tint. When on, grain and halation run in the same pixel-domain pass. | CPU darkroom | 35-70 s background | Plan of record (M4b) |
+| **L3 RAW develop** | Same recipe applied to the CR2 at full quality | PC tool, later (`tools/develop`, exporting a `.cube` plus grain); darktable is an option | n/a | Later |
+
+**How a recipe uses the layers:**
+- A recipe = a film-family style (L1b) + slider and WB settings (L1a) + grain and halation (L2a) + an optional finishing LUT (L2b).
+- With only three slots, before card loading works, the slots hold three **film families**, for example colour negative, slide and cine. Individual stocks differ through L1a and L2b. B&W uses Canon's Monochrome style and needs no slot.
+- Once in-camera loading (M3c) works, each recipe carries its own style and the slot limit is gone.
+- **Recipe authoring:** recipes are authored on the PC as one source (`.RCP` plus a reference `.cube`). Our tools compile them into:
+  - the L1b style blob (fitting the curve and specific colours to the reference LUT);
+  - the L2b residual LUT (what the style could not express).
+
+  The L2b residual LUT stays small, so 8-bit artefacts stay small.
+
+#### L1a property map (whitelist for `plat_prop_set`)
+
+| Field | Property | Range (600D) |
+|---|---|---|
+| Style select | `PROP_PICTURE_STYLE 0x80000028` | Standard, Portrait, Landscape, Neutral, Faithful, Monochrome, User Def 1-3 |
+| User Def base | `PROP_PICSTYLE_OF_USERDEF1..3 0x80000071-73` | preset styles |
+| Contrast, saturation, tone, sharpness | `PROP_PICSTYLE_SETTINGS_* 0x80000066-70` | -4..+4; sharpness 0..7 |
+| B&W filter and toning | Monochrome settings | filter N/Ye/Or/R/G; toning N/S/B/P/G |
+| WB | `PROP_WB_MODE_PH 0x8000000D`, `PROP_WB_KELVIN_PH 0x8000000E` | presets; 2500-10000 K |
+| WB shift | `PROP_WBS_BA 0x80000011`, `PROP_WBS_GM 0x80000010` (signed 8-bit, len 4) | ±9 |
+| ALO, HTP | `PROP_ALO 0x8000003D`, `PROP_HTP 0x8000004a` | off/low/std/high; on/off |
+| (M3c only) style blob | found in spike S1 | validated blob |
+
+### 5.3 What shows where
+
+| Layer | Live view | Video | Instant review | Later playback | CR2 preview | PC (DPP) |
+|---|---|---|---|---|---|---|
+| L1a native controls | yes | yes | yes | yes | yes | yes (style recorded in the CR2) |
+| L1b custom style | yes | yes (CineStyle precedent) | yes | yes | yes | only if the style file is on the PC |
+| L2a grain and halation | no | no (by decision) | no | yes, once developed (JPEG; RAW+JPEG playback caveat in section 6) | no | the JPEG has it |
+| L2b colour finish | no (optional low-fps preview, see below) | no | no | yes, once developed (same caveat) | no | the JPEG has it |
+| Option 3 / L3 RAW | no | no | no | no (in camera) | no | yes, via our PC tool |
+
+**Optional live-view look preview** (M7, experimental):
+- The 600D supports display-buffer redirection (`CONFIG_CAN_REDIRECT_DISPLAY_BUFFER`, ML's "display filters" [3]).
+- Running the L2b LUT on the 720x480 LV frame costs about 15-20 M cycles per frame, so roughly 4-8 fps with the CPU saturated.
+- Good as a "check the look" toggle. Not good as the always-on viewfinder, because it would make the UI sluggish.
+
+### 5.4 Grain and halation engine (L2a), unchanged from the earlier revision
+
+Approach: DCT domain.
+- Entropy-decode to quantized coefficients.
+- Add frequency-weighted noise, scaled by each block's DC (its brightness).
+- Compute halation from the 1/8-scale DC image (648x432) and add it back through DC and the low AC terms.
+- Re-encode Huffman.
+
+There is no IDCT/FDCT and no generation loss. About **5-15 s per image and about 1 MB**, with files 10-30 % larger.
+
+**Estimate basis:**
+- ARM946E-S at about 200 MHz (unpublished, so assumed).
+- An L-fine JPEG is about 6-7 MB, 5184x3456, 4:2:2: about 0.84 M blocks and 8-10 M symbols.
+- About 80-120 cycles per symbol plus 150 per block.
+- Memory comes from `AllocateMemory`, never SRM capture buffers.
+
+**Open checks (M4):**
+- Standard Annex K Huffman tables (otherwise re-encode with standard tables and rewrite the DHT segment).
+- 4:2:2 sampling.
+- Canon playback accepts the rewritten file.
+
+When L2b is on, grain and halation move into the pixel pass instead.
+
+### 5.5 Spike S1: Picture Style blob discovery (first task of M3b)
+
+1. **Read-only first.** On the body, our code dumps every property in the picture-style ranges (`0x8000006x-7x` and neighbours) to `LOG.TXT`, with IDs, lengths and hex.
+2. **Register a known style.** mbito registers a known style (Canon's free styles, or CineStyle) to User Def 1 with EOS Utility 2.x. This needs a Windows machine or VM with USB passthrough, which is an mbito step. In parallel, capture the USB traffic with `usbmon` and Wireshark on Linux (needs root, also an mbito step).
+3. **Diff.** Dump again and diff. The changed property, and its length, is the blob. Compare it with the PTP payload and the source PF2/PF3 bytes.
+4. **Decode on the PC.** Use several styles that differ in one PSE control at a time (curve point, one specific colour). Target: a documented blob layout and checksum.
+5. **Exit criteria:**
+   - We can generate a blob that Canon's PTP path accepts (M3b).
+   - A byte-identical in-camera round trip works without errors (gate for M3c).
+   - If the blob is opaque or encrypted, we stop and fall back to registering PSE-made PF3 files with EOS Utility, which still gets L1b with three slots.
+
 
 ## 6. Grain timing with no rolls: the darkroom queue
 
@@ -235,7 +403,7 @@ Grain and halation have to be applied without perceptible lag while shooting, no
 | | T1. Background after capture, when idle (**recommended default**) | T2. On-demand batch from our menu | T3. Inline in the capture path |
 |---|---|---|---|
 | Shooting lag | None if we yield correctly (see rules below) | None | 5-15 s per shot. Rejected. |
-| When grain appears | 5-15 s after the camera goes idle | When mbito runs it | Immediately |
+| When grain appears | 5-15 s after the camera goes idle (35-70 s for recipes with the L2b colour finish) | When mbito runs it | Immediately |
 | Battery | About 1-2 % per 10 images (estimate; CPU and card I/O while awake) | Same total, but paid at a chosen time | Same |
 | Risk | Contention with Canon (mitigated below). Auto power-off mid-job (handled by the atomic write). | A forgotten backlog: off-camera JPEGs have no grain | Breaks "keep Canon working" |
 
@@ -268,17 +436,19 @@ Grain and halation have to be applied without perceptible lag while shooting, no
 
 ## 7. File handling and card layout
 - **Names:** all 8.3 upper case.
-- **`T3IFILM/RECIPES/*.RCP`** are UTF-8-free ASCII `key=value` files. They are parsed by our 200-line parser. Unknown keys are ignored. Every value is range-checked against the table in section 5.1, and invalid recipes are shown as "invalid" and never applied. Example:
+- **`T3IFILM/RECIPES/*.RCP`** are UTF-8-free ASCII `key=value` files. They are parsed by our 200-line parser. Unknown keys are ignored. Every value is range-checked against the native-control ranges (Canon 600D: contrast, saturation, tone -4..+4; sharpness 0..7; WB shift ±9; Kelvin 2500-10000), and invalid recipes are shown as "invalid" and never applied. Example:
   ```
   name=PORTRA 400
-  style=userdef1   base=portrait   contrast=-1 saturation=1 tone=1 sharpness=2
+  style=CNEG.PST   base=portrait   contrast=-1 saturation=1 tone=1 sharpness=2
   wb=daylight      wbs_ba=2 wbs_gm=-1
   alo=low          htp=off
   grain=fine:2     halation=3
+  finish=P400.LUT  ; optional L2b residual 17^3/33^3 LUT, 0 = off
   ```
+  `*.PST` files are our compiled style blobs (L1b). In the three-slot fallback, `style=userdef1..3` is used instead. `*.LUT` files are packed int16 residual LUTs. Both are generated on the PC by `tools/recipec` from one recipe source plus a reference `.cube`.
 - **`T3IFILM/STATE.CFG`** stores the selected recipe, darkroom mode and UI settings. It is written with the same TMP-then-rename pattern, and only on change.
 - **Property writes** (`plat_prop_set`):
-  - Whitelist about 12 IDs: the ones in section 5.1 plus `PROP_REVIEW_TIME` if needed.
+  - Whitelist about 12 IDs: the L1a property map in section 5.2 plus `PROP_REVIEW_TIME` if needed.
   - Read the current value and length with `prop_get_value`, and refuse if the length differs.
   - Range-check against the table, and never write during capture, recording or a Canon dialog.
   - Read back and log.
@@ -303,10 +473,21 @@ Size scale for this project. Firmware work on real hardware is slower than app w
 | M0 | Toolchain and emulator | `arm-none-eabi-gcc` builds ML's `minimal/hello-world` for `600D.102`. qemu-eos v4.2.1 built in Docker. A host test harness exists (codec and parser under `tests/host`). **Blocked for QEMU until the ROM dump exists.** | Yes, for the ROM dump | S (+ mbito steps) |
 | M1 | Hello world on emulator, then camera | Our `plat/` wraps ML's base. `AUTOEXEC.BIN` draws text and logs to `T3IFILM/LOG.TXT` in QEMU. Then on the sacrificial body: card LED blink, text on screen, clean power-off, SAFE file honoured. | Yes | M |
 | M2 | Overlay and buttons | Off-screen buffer, dirty-rect blit, clipping. Our font renderer. Button hook (consume/pass). Full-screen menu with Canon drawing suppressed. Palette spike: can unused indices 80-255 hold custom colors, and does Canon reset them? Measured redraw rates. | Partly (LV only on body) | L |
-| M3 | Native recipes | Recipe parser, the `plat_prop_set` safety layer, apply and restore, ORIG snapshot. Visible effect in LV and video. Verified in QEMU first (property read-back), then on the body. | Yes, for visual check | M |
-| M4 | Grain and halation engine | DCT-domain codec in portable C. Bit-exact host tests on real 600D JPEGs. On-camera benchmark (time per image, memory). Playback acceptance of rewritten files. | Yes | L |
+| M3 | Native recipes (L1a) | Recipe parser, the `plat_prop_set` safety layer, apply and restore, ORIG snapshot. Visible effect in LV and video. Verified in QEMU first (property read-back), then on the body. | Yes, for visual check | M |
+| M3b | Custom film styles: spike S1 and the PC route (L1b) | Style blob located and decoded (section 5.5). `tools/recipec` generates blobs. Styles pushed from Linux over PTP (`0xD170-72` via libgphoto2 or our own small tool), or the EOS Utility fallback. Three film-family styles on the body, visible in LV and video. **Research-heavy, and the outcome is uncertain.** | Yes | L |
+| M3c | In-camera style loading from the card (L1b, no slot limit) | Gated on S1's byte-identical round trip. Whitelisted blob write with structure and checksum validation, and swap on recipe select. Recovery procedure tested (clear settings, PTP re-register). | Yes | M |
+| M4 | Grain and halation engine (L2a) | DCT-domain codec in portable C. Bit-exact host tests on real 600D JPEGs. On-camera benchmark (time per image, memory). Playback acceptance of rewritten files. | Yes | L |
+| M4b | Colour finish pass (L2b) | Strip-based pixel-domain codec (Canon's DQT reused). Tetrahedral 3D LUT, split tone, pixel-domain grain and halation. Host golden images and an on-camera benchmark. Banding check on sky gradients. | Yes | L |
 | M5 | Darkroom queue and file handling *(replaces the dropped roll mode)* | Capture detection, `QUEUE.DAT`, busy-yield worker, atomic rewrite, power-off resume, develop-now menu, low-card and low-battery guards, soak test (section 11). | Yes | M |
 | M6 | The designed UI | Implements Ryan, Iris and Otis's design within section 9's constraints: shooting screen (viewfinder and LV), recipe picker, settings. Otis QA on device photos. | Yes | L |
+| M7 *(optional)* | LV look preview | Display-buffer redirect with the L2b LUT on the 720x480 LV frame at about 4-8 fps, as a toggle | Yes | M |
+| later | `tools/develop` on the PC (L3) | Same recipe applied to the CR2s at full quality | No | M |
+
+**Order:**
+- M0 → M1 → M2 → M3 → M4 → M5 → M6 is the plan of record.
+- M3b's spike can start right after M1, in parallel, because it only reads properties at first.
+- M3c and M4b follow their gates.
+- Total is about 6 L + 5 M before the optional items.
 
 **Critical path:** body arrives, then firmware check (D3), ROM dump, then M0 QEMU, then M1. Host-only work can start now: M0 toolchain, M4 codec on PC sample JPEGs (which can come from mbito's existing T3i photos; reading his files is harmless), and the M3 parser.
 
@@ -386,6 +567,7 @@ Size scale for this project. Firmware work on real hardware is slower than app w
 | **Bootflag setting** (the FIR runs Canon's update path) | Low but real | Sacrificial body only, full battery, AC not needed. Use ML's published `ML-SETUP.FIR` for 1.0.2 and verify its hash against ML's repo copy. | The ML installer FIR can also remove the bootflag. |
 | **Firmware up or downgrade to reach 1.0.2** (if the body is on 1.0.3) | **Medium-high** | Only Canon-original files, full battery, never interrupted. Prefer porting stubs to 1.0.3 over a downgrade from untrusted sources (D3). | A failed firmware flash can hard-brick. This is the single riskiest act in the project. |
 | **Boot hang** from our code | Low (annoying) | Signature check, SAFE file, LED blink codes, logs. | Pull the battery, then use a non-bootable card. |
+| **Custom style blob written to NVRAM** (M3c) | **Medium-high** | Byte-identical round trip first. Structure and checksum validation. Writes only blobs that Canon's PTP path accepted on the PC route first. Never during capture or LV start. Sacrificial body only. | Re-register a known-good style over PTP or EOS Utility, or "Clear all camera settings" (whether this resets user styles is unverified, and is checked in M3b before any M3c write). |
 | **Memory corruption that Canon later saves** | Medium | Clipped bitmap writes, bounded buffers, stack canaries, `-Wall -Werror`, host unit tests, QEMU memcheck (ML's `minimal/qemu-memchk` exists for reference). | Clear settings. |
 | **Card or FAT damage on power loss** | Low (data) | TMP-then-rename, small writes, battery threshold, boot-time cleanup. | Reformat in camera. CR2 originals stay untouched in any case. |
 | **mbito's own T3i affected** | Must never happen | His body never runs `ML-SETUP.FIR`. A bootable dev card in an un-flagged body does nothing (it boots stock). Dev cards are labelled "DEV - sacrificial only". | n/a |
@@ -422,7 +604,9 @@ Size scale for this project. Firmware work on real hardware is slower than app w
 | D4 | Grain timing: background (T1) by default with "develop now" (T2). Accept that in-camera playback may show the CR2 preview without grain in RAW+JPEG. | Yes |
 | D5 | Which button opens our UI while shooting (it loses its Canon function there) | DISP or Av± long-press; Ryan to propose |
 | D6 | Keep ungrained JPEG "negatives" in `T3IFILM/NEG/`? | Off by default, because the CR2 is already the clean original |
-| D7 | Optional `.PF2` tone curves via EOS Utility on mbito's PC (USB, Canon's official tool) for the three User Def slots | Later, after M3 |
+| D7 | Spike S1 needs **one run of Canon EOS Utility 2.x** (Windows machine or VM with USB passthrough) to register a known style, plus a `usbmon` capture (needs root). This is a one-off reference measurement, not a dependency. | Yes |
+| D8 | Colour layering: hardware styles plus the darkroom finish. No in-camera RAW develop; RAW goes to a later PC tool. | Yes |
+| D9 | Accept that grain, halation and the colour finish never show in LV, video or instant review, only in later playback of developed JPEGs (with the RAW+JPEG caveat). An optional low-fps LV look preview is M7. | Yes |
 
 ### Steps for mbito (need root or the camera; Lady opens a terminal)
 - Install the toolchain: `sudo pacman -S arm-none-eabi-gcc arm-none-eabi-newlib docker` and enable Docker (the qemu-eos build needs it, because QEMU 4.2 is unlikely to build with Arch's current gcc).
@@ -461,6 +645,12 @@ Size scale for this project. Firmware work on real hardware is slower than app w
 6. ML forum on QEMU test coverage excluding photo capture, AF, half-shutter and LV: [msg 180959](https://www.magiclantern.fm/forum/index.php?msg=180959), [msg 183683](https://www.magiclantern.fm/forum/index.php?msg=183683); [Magic Lantern wiki: Emulation](https://magiclantern.fandom.com/wiki/Emulation)
 7. Firmware: [Canon EOS 600D firmware 1.0.3](https://asia.canon/en/support/0400283302); [ML forum, 600D 1.0.3 vs 1.0.2 installs](https://www.magiclantern.fm/forum/index.php?msg=177589)
 
+8. [Canon Picture Style Editor 1.25 instruction manual (PDF)](https://gdlp01.c-wss.com/gds/6/0300040276/01/pse-1-25-0-w-im-en.pdf): RGB tone curve up to 10 points; up to 100 specific colours; six-axis edits; PF3 required to save curve and six-axis; registration via EOS Utility. Also the [Picture Style file site](https://global.canon/en/imaging/picturestyle/file/index.html).
+9. CineStyle on T3i/600D via EOS Utility 2.10+, with the mode dial in M: [Technicolor CineStyle](https://technicolor.com/cinestyle), [Creative COW thread](https://creativecow.net/?p=2032783), [Canon: registering a Picture Style file with EOS Utility 2.11-2.14](https://sg.canon/en/support/8201411800)
+10. [libgphoto2 `camlibs/ptp2/ptp.h`](https://github.com/gphoto/libgphoto2/blob/master/camlibs/ptp2/ptp.h): `PTP_DPC_CANON_EOS_PictureStyleUserSet1..3 0xD160-62`, `PictureStyleParam1..3 0xD170-72`, `FlavorLUTParams 0xD17F`
+11. ML forum, "Reverse Engineering Picture Styles" (2015-16, partial: PF3 XOR, checksum, lock byte): [msg 172616](https://www.magiclantern.fm/forum/index.php?msg=172616), [msg 172638](https://www.magiclantern.fm/forum/index.php?msg=172638), [msg 172890](https://www.magiclantern.fm/forum/index.php?msg=172890)
+12. Low-confidence community note on PF3 internal tags (`0x40001023`): [MercuryDCD/canon-picture-styles-pf3-catalog](https://github.com/MercuryDCD/canon-picture-styles-pf3-catalog)
+
 ### Verified vs assumed
 - **Verified by reading source today:** ML project status and the 600D platform being maintained; the boot chain and bootflag mechanics; 600D addresses, button codes, property IDs, palette register layout and bitmap geometry; qemu-eos branch, model entry and display/JPCORE emulation scope; RAM size.
 - **Assumed, and checked in the noted milestone:**
@@ -471,3 +661,6 @@ Size scale for this project. Firmware work on real hardware is slower than app w
   - Whether the LV bottom bar can be hidden on our terms (M2).
   - The KEH body's firmware version (on arrival).
   - The 600D shutdown property-save behaviour, inferred from ML's warnings.
+  - Picture Style blob format, location and in-camera writability (S1, M3b).
+  - Whether "Clear all settings" resets user styles (M3b).
+  - L2b and RAW timings, which are extrapolated from the same 200 MHz assumption (M4b).
