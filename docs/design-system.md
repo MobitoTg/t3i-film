@@ -1,151 +1,139 @@
 # t3i-film design system (v3, unified)
 
-Author: Iris. Date: 2026-12-02. Status: for Forge, after Lady's review.
-Source decision (README, mbito 06:26): MIX = Direction A "Datum" shooting overlay + Direction B "Field" viewfinder screen, merged into one system.
-Mocks: `docs/design/v3/` (720x480, plus `@2x` nearest-neighbour copies). Renderer and single source of truth for every coordinate: `docs/design/tools/v3.py` (run with `/home/mbito/ryan-work/t3i-film/venv/bin/python docs/design/tools/v3.py OUTDIR`). Critic history: `docs/design/v3/cook/ROUNDS.md`.
+Author: Iris. Updated: 2026-12-02 (after mbito approved v3, "feels right", and asked for clean lines over a signature mark).
+Source decisions (README): MIX = Direction A "Datum" shooting overlay + Direction B "Field" viewfinder screen, one system. mbito picks: square plates (no slanted mark), format shown only when NOT RAW+JPEG, the shoot top plate stays a tab, P mode has no hero plate.
+Mocks: `docs/design/v3/` (720x480 plus nearest-neighbour `@2x`); the previous approved state is in `docs/design/v3/prev/`. Renderer, and the single source of truth for every coordinate: `docs/design/tools/v3.py` (run `/home/mbito/ryan-work/t3i-film/venv/bin/python docs/design/tools/v3.py OUTDIR`). Critic history: `docs/design/v3/cook/ROUNDS.md`.
 
-## 1. The idea in one sentence
+## 1. The idea
 
-**The light plate with a red bar under it is where the dial is.** On the viewfinder screen it is huge, on the live-view bar it is one cell, and in our menus it is the selected row. Everything else is white or grey type on black, flush to the frame.
+**The light plate with a red bar under it is the cursor: what the dial, or Up/Down and SET, acts on now.** On the viewfinder it is the huge value, on the live-view bar it is one cell, and in our menus it is the selected row. Everything else is white or grey type on black.
 
-Three rules carry the whole system:
-1. **One signal.** Light plate + red index bar = "the dial (or Up/Down) moves this now". It never means anything else, and nothing else is red.
-2. **Units, not names.** A value is written the way photographers write it, with its unit in grey at the SAME size as the white value, on one line: `f5.6`, `ISO 400`, `-1/3 EV`, `1/125`, `Av`. No word labels ("Shutter", "Mode"), no caption rows under values, no small units beside big numbers. The one exception is the hero plate's quantity word ("Aperture", "Shutter"), because a 116 px number alone needs a name.
-3. **Plates never float.** Every plate (black over live view, or the light live plate) touches at least one screen edge. Plates are part of the frame, never cards or chips.
+Four rules carry the system:
+1. **One signal.** Light plate + 6 px red bar = the cursor. Exactly one per screen. Red never means anything else (never error, never recording).
+2. **White is a value or a name; grey describes it.** White: values with their units, recipe and screen names, actions. Grey: key names (SET, INFO, MENU), explanations, the mode in words, scale graphics, the "Drive" label. No third meaning, and grey never means "disabled".
+3. **Units, not word labels.** Written as photographers write them, unit and value as ONE token in one tone, same size, one line: `f5.6`, `ISO 400`, `-1/3 EV`, `1/125`. A grey unit drops out in sun and leaves a bare "400" where Canon shows shots left (R1). No caption rows under values.
+4. **Plates are part of the frame.** Every plate (black over live view, or the light cursor) touches a screen edge. Text keeps the 24 px margin; plates may run to the edge.
 
-What it deliberately is not: no film boxes, no camera nods, no per-recipe colours, no segmented meters or cell strips (they read as frame counters, R1), no animation.
+Not in the system: decoration, signature marks, film boxes, camera nods, per-recipe colours, segmented meters or cell strips (they read as frame counters, R1), switches or other phone widgets, animation.
 
 ## 2. Canvas and grid
-
-- 720 x 480, square pixels. LCD only (hidden on HDMI).
-- Grid unit 8 px. All plate edges and row pitches sit on multiples of 8.
-- Outer margin 24 px (3 units) on every screen. Text never starts closer than 24 px to a screen edge; plates may run to the edge.
-- Row pitch: list rows 48 px with 8 px gap (56 px pitch); value rows on the viewfinder 56 px; open (selected) picker row 112 px.
-- Footer key line baseline y = 464 on every full screen. Title baseline y = 44.
+- 720 x 480, square pixels, LCD only (hidden on HDMI).
+- Grid unit 8 px. Outer text margin 24 px on every screen.
+- One vertical datum on the viewfinder: x = 456 (hero plate edge); right column text at x = 480.
+- Full screens share two bands: **header** (S, baseline 40) and **footer** (S, baseline 464).
+- Row pitch: list rows 48 px + 8 px gap; open (selected) recipe row 112 px; viewfinder right column 84 px (baselines 112, 196, 280: the hero's height).
 
 ## 3. Type
-
-One family: **IBM Plex Sans Condensed Bold** (OFL, `ibmplexsanscondensed_IBMPlexSansCondensed-Bold.ttf` in `/home/mbito/ryan-work/t3i-film/fonts/`). Plain zero (Plex Sans's default), tabular figures. Bold only: SemiBold went grey at 1-bit.
+One family: **IBM Plex Sans Condensed** (OFL; in `/home/mbito/ryan-work/t3i-film/fonts/`). Plain zero, tabular figures. One weight per size, so still three atlases: S in SemiBold (at 20 px 1-bit the Bold counters clot in "half-press", "couldn't"), M and L in Bold.
 
 | Size | px | Cap height | Used for |
 |---|---|---|---|
-| S | 19 | 13 | Sentences and descriptions, the footer key line, "In use", the hero plate's quantity word, scale numbers, shoot top plate |
-| M | 28 | 20 | Every unit + value pair, titles, list rows |
-| L | 116 | 81 | The hero value (and its unit) on the viewfinder plate only |
+| S | 20 | 14 | Header and footer bands, explanations, scale numbers, "In use", the mode line, the shoot tab |
+| M | 28 | 20 | Every unit + value pair, list rows, status sentences |
+| L | 116 | 81 | The hero value (viewfinder), and the P-mode pair |
 
-- 1-bit, no anti-aliasing (text sits over live view).
-- **Atlas spacing:** each glyph advances by its own rounded advance plus the pair kerning, as the camera's bitmap blitter will place it. Tracking: S 0, M 0, L -2 px. Word space +1 px at S and M. (This is what fixed Ryan's "Con trast" gap and the round-1 "whe never" gap: whole-string hinting at render time does not exist on camera.)
-- Glyph set for the atlas: printable ASCII 32-126 at S and M; at L only `0-9 . / " f` and space (the hero is always a number, f-prefixed for aperture). That keeps L small.
-- Memory (estimate, Ada to confirm): 1-bit atlases, S ~95 glyphs x ~11x24 px ≈ 3.1 KB, M ~95 x ~16x34 ≈ 6.5 KB, L 15 x ~60x120 ≈ 13.5 KB. Total ≈ 23 KB plus metrics. No fourth size is needed.
-- Case: sentence case everywhere. No uppercase labels except the real key names SET, INFO, MENU and the format word RAW+J.
+- 1-bit, no anti-aliasing.
+- **Atlas spacing:** each glyph advances by its own rounded advance plus pair kerning, as the camera's bitmap blitter will place it (this fixed Ryan's "Con trast" gap). Tracking S 0, M 0, L -2 px; word space +1 px at S and M.
+- Glyph sets: printable ASCII 32-126 at S and M; at L only `0-9 . / " f` and space.
+- Memory (estimate; Ada to confirm): S ≈ 3.4 KB, M ≈ 6.5 KB, L ≈ 13.5 KB as 1-bit atlases, ≈ 24 KB in total. No fourth size.
+- Sentence case. Uppercase only for real key names (SET, INFO, MENU) and format words (RAW, JPEG).
 
-## 4. Palette (fixed indices only; nothing in 20-37; works without the M2 custom palette)
+## 4. Palette (fixed indices only; none in 20-37; no custom palette needed)
 
-| Role | Token | Index | RGB (ML LUT) | Contrast | Where |
+| Role | Token | Index | RGB (ML LUT) | Contrast | Use |
 |---|---|---|---|---|---|
 | Ground | ground | 2 | #000000 | | All full screens; all plates over live view |
-| Primary type | ink | 1 | #EBEBEB | 17.6:1 on black | Values, names, titles, status words |
-| Label / secondary | ink2 | 66 | #AAAAAA | 9.0:1 on black | Labels before values, sentences, scale numbers |
-| Disabled / minor | ink3 | 56 | #7C7C7C | 5.0:1 on black | Unloadable recipe name, third-stop ticks, scale baseline, progress track |
-| Live plate | plate | 1 | #EBEBEB | | The live signal's plate |
-| Type on plate | onplate | 2 | #000000 | 17.6:1 on plate | Values on the plate |
-| Label on plate | onplate2 | 47 | #404040 | 8.7:1 on plate | Labels on the plate |
-| Index bar | index | 8 | #EA0001 | 4.5:1 on black, 3.9:1 on plate (graphic, needs 3:1) | The 6 px bar under the live plate, nothing else |
+| Value / name | ink | 1 | #EBEBEB | 17.6:1 on black | Values, names, mode, actions, needle, zero tick |
+| Describes | ink2 | 66 | #AAAAAA | 9.0:1 on black | Key names, explanations, the mode in words, ticks, track outline |
+| Cursor plate | plate | 1 | #EBEBEB | | The cursor |
+| On plate | onplate | 2 | #000000 | 17.6:1 on plate | Everything on the plate except the mode line |
+| Describes, on plate | onplate2 | 47 | #404040 | 8.7:1 on plate | The mode line on the plate ("Aperture priority"), recipe detail names |
+| Index bar | index | 8 | #EA0001 | 4.5:1 on black, 3.9:1 on plate (graphic, needs 3:1) | The 6 px bar under the cursor plate. Nothing else. |
 | Transparent | clear | 0 | | | Live view shows through |
 
-Not used: semi-transparent black (3). Measured on a bright sky, white on the veil is 3.3-3.8:1 and fails AA; every plate is opaque.
+Indices used in the mocks: 0, 1, 2, 8, 47, 66 (checked by the renderer on every render). Not used: 3 (semi-transparent black fails AA over a bright sky), 56 (retired: a second grey gave grey two meanings).
 
-**Why red, not cyan, for the signal.** The signal has to sit on both grounds: on black (shoot bar edge, list rows) and under/along the light plate. Red holds 3:1 as a graphic on both (4.5 and 3.9). Cyan is 9.2:1 on black but only 1.9:1 against the plate, so it would vanish exactly where the signal lives. Red is also used as a bar, never as a dot or a word, so it does not echo Canon's red recording dot; during recording our overlay is reduced to the recipe name (V-10), so the two never meet.
-
-**Red never means error.** Errors are a white square with a cut-out "!" (inverted to black on the plate), a white or grey sentence, and never colour alone (A3).
+**Why red for the signal, not cyan:** it must hold on black and on the light plate. Red holds 3:1 as a graphic on both (4.5 and 3.9); cyan drops to 1.9:1 against the plate. Red is drawn only as a bar, never as a dot or a word, and our overlay shrinks to the recipe name while Canon records (V-10), so it never sits beside Canon's red recording dot.
 
 ## 5. Components
 
-### 5.1 Live plate (the signal)
-- Solid `plate` (index 1) rectangle; a 6 px `index` (8) bar along its bottom edge, full plate width.
-- Content inside uses `onplate` / `onplate2` only.
-- Always touches a screen edge: the viewfinder hero runs from x = 0; list selections run 0-720; the shoot-bar cell fills the bar's full height so its red bar sits on the bottom frame edge.
-- Over live view it only ever appears inside our black bar. If a light plate is ever placed directly over the image (not in v1), it gets a 2 px black keyline (index 2) on all free sides, because white plate on white sky is 1.0:1.
-- Exactly one per screen.
+### 5.1 Cursor plate
+- `plate` rectangle plus a 6 px `index` bar along its bottom edge, full plate width.
+- Content in onplate / onplate2 only.
+- Where it sits: the viewfinder hero runs from x = 0 to the datum (456); list selections run 0 to 720; the shoot cell is 56 px tall on the bar's bottom edge, so its red bar is the frame's bottom edge.
+- It stays on a selected row SET cannot act on (an unloadable recipe). The row says why itself (5.4), and the footer simply doesn't offer SET.
+- Rule for any light plate placed directly over live view (none in v1): add a 2 px black keyline (index 2) on its free sides; a white plate on a white sky is 1.0:1.
 
 ### 5.2 Unit + value
-- Unit in ink2, value in ink, same size, same baseline. Prefix units: `f` (gap 3 px; 2 px at L), `ISO` (gap 8 px). Suffix unit: `EV` (gap 6 px). On the plate: onplate2 + onplate.
-- Shutter and mode carry no unit (`1/125`, `Av`); drive is a word ("Single shot").
-- The hero uses the same rule at L: grey `f` + black `5.6`.
+- Unit and value in the value's tone (ink; onplate on the plate), same size, same baseline. Prefix units: `f` (3 px gap), `ISO` (8 px). Suffix: `EV` (6 px).
+- Shutter carries no unit. The mode is said in words on the viewfinder ("Aperture priority", "Shutter priority", "Program"), S grey, never drawn as a value; the shoot bar keeps the short `Av` as its first item. Drive is written `Drive Single` (key-style label + value) so "Single" can't be read as a count.
 
-### 5.3 Exposure scale
-- -3 to +3 EV in third stops: 19 ticks. A 2 px ink3 baseline; ticks hang below it. Third ticks 3 px wide, 5 px tall (ink3); whole stops 3 x 10 (ink2); zero 3 x 14 (ink). Viewfinder doubles tick heights and labels the stops -3 to +3 in S (zero in ink, the rest ink2).
-- Needle: a solid ink wedge pointing down at the baseline, 23 px wide on the viewfinder, 17 px in the shoot bar, centred on the reading's tick. It must land on a third-stop tick that matches the printed value exactly (Ryan's fix: the meter agrees with the readout).
-- The value is printed once: after the scale on the shoot bar, after the word "Exposure" on the viewfinder. Never twice.
-- Beyond ±3: needle sits on the end tick and the value shows the real number (S1-23).
-- No cells, blocks or segments anywhere (R1).
+### 5.3 Exposure scale (one component, two sizes)
+- -3 to +3 EV in thirds: 19 ticks, 3 px wide, hanging from a 2 px ink2 baseline. Ticks are ink2; zero is ink.
+- Viewfinder: thirds 10, stops 20, zero 28 px tall; stops labelled -3 to +3 in S (zero white); x 40 to 680.
+- Shoot bar: the same full width (x 40 to 680), unlabelled; thirds 10, stops 16, zero 24 px. Thirds are about 37 px apart, so the needle reads to the third at arm's length.
+- Needle: a solid ink wedge pointing down onto the baseline at the reading, 23 px wide (viewfinder) or 21 px (bar). It always sits on the third that matches the printed value.
+- The value is printed once per screen, as `-1/3 EV`. "Exposure" is never written.
+- Beyond ±3, the needle rests on the end tick and the value shows the real number (S1-23).
 
 ### 5.4 Error sign
-- 24 x 24 square, `ink`, with a 4 px wide "!" cut out (stem 11 px, dot 4 px). On the plate: `onplate` square with the "!" in `plate`.
-- Followed by a sentence: what happened, in plain words. On the picker the reason is ink2 (grey) under a grey name, so only the "!" is bright; on the darkroom the failed row is S ink.
+- A 24 px square (20 px in the shoot tab) with a cut-out "!", placed 10-12 px **after** the words it belongs to, never before them, so the left text edge never moves. White with a black "!" on black; black with a light "!" on the plate.
+- The words are white (on the plate, black). A reason line under them is grey on black and black on the plate.
 
-### 5.5 Footer key line
-- Baseline 464, S. Key name in ink, action in ink2, 8 px between, 32 px between pairs. Always in the order SET, INFO, MENU. Only keys that do something on that screen.
+### 5.5 Value stepper (Left/Right settings)
+- The value (M, white) between two 17 px grey triangles, right-aligned at x = 696. It is the cue Canon's own menus use; no switch widget.
 
-### 5.6 Black plates over live view
-- Opaque `ground`, flush to the frame edges. Top-left plate 40 px tall; bottom bar 72 px tall, full width. Nothing else draws over the image (the centre stays clear for Canon's AF box, magnify frame, self-timer and face boxes).
+### 5.6 Header and footer bands
+- Header, baseline 40, S. On menus it is the screen's name in white. On the viewfinder it is the recipe (white), 48 px, then **one** status: a warning (white words + sign) beats the developing note (grey).
+- Footer, baseline 464, S. Key name grey, action white, 8 px between, 40 px between pairs, always in the order SET, INFO, MENU. A key that can't act is not shown (the screen says why in words); the others close up. SET's action uses the same words as the row it acts on. The Down key is drawn as a 13 px grey triangle followed by its action ("Recipes").
+- The viewfinder's camera state sits at the footer's right end: `Drive Single`, then the battery (36 x 18, 2 px stroke, three segments). Battery is always bottom-right.
 
-### 5.7 Progress track (darkroom only)
-- 8 px tall, full content width. Remaining = ink3, done = ink. One continuous track for the whole queue, labelled in words ("6 done"). Never cells, never a percentage on its own (a lone "62%" was read as battery).
+### 5.7 Over live view
+- Top-left tab: opaque black, 40 px tall, flush to the corner, sized to its words with 24 px padding on both sides. Recipe (S white), 48 px, then one status (developing in grey, or a format warning in white + sign).
+- Bottom bar: opaque black, 112 px, full width: the scale row (5.3, baseline 2 px at y 392) over the values row (baseline y = 458). The zero tick ends 8 px above the cursor cell.
+- Nothing else is drawn over the image. The centre stays clear for Canon's AF box, magnify frame, self-timer and face boxes, and the top-right stays clear for Canon's busy and card indicators (SM5).
 
-## 6. Signal rules (the whole list)
-| What | Signal |
-|---|---|
-| The value the main dial moves (Av: aperture; Tv and M: shutter; P: shown as program shift is not ours, so no plate in P) | Live plate |
-| The selected row in any of our lists | Live plate, full-bleed |
-| The recipe in use | The word "In use" in S at the row's right end (ink, or onplate when selected) |
-| Unloadable recipe / failed photo | Error sign + sentence |
-| Disabled | ink3 |
-| Anything else | No colour, no plate |
+### 5.8 Progress track (darkroom only)
+- A 12 px track across the content width: a 2 px ink2 outline, filled white for what is done (done / (done + waiting + failed)). Not a solid grey remainder: white on grey is only 1.4:1 and reads as one bar outdoors (r14). One continuous track, never cells, never a bare percentage. Labelled under it in words: "6 developed so far". Never "6 of 22": an "n of N" reads as a frame on a roll (R1).
 
-## 7. Screens
+## 6. Screens
 
-### 7.1 Shoot: live view overlay (S2-01, S2-05). `v3/shoot.png`
-- Top-left plate, 40 px, flush: recipe name (S ink), 32 px, "3 photos developing" (S ink). The count is always inside the words "photos developing", and lives with the recipe, away from Canon's shots-left corner. Hidden when nothing is waiting (I7).
-- Top plate type: recipe name S ink, developing count S ink2 (the recipe leads).
-- Bottom bar, 72 px, full width. Baseline y = 454. Left to right: mode (M), shutter (M), live plate (aperture in Av; fills the bar height, x padding 20), exposure scale (flexes to fill), `-1/3 EV`, `ISO 400`, battery (28 x 14). 24 px between groups.
-- The format word appears only when the camera is NOT on RAW+JPEG, as "JPEG only" or "RAW only" (S ink) in the top plate after the developing count (I10 / Q-states). Default decision; see open questions.
-- Top-right stays free for Canon's busy / card indicator (SM5).
-- Magnify (S2-06): draw nothing. Recording (S2-08, V-10): top-left plate only, recipe name only.
+### 6.1 Shoot: live view overlay (S2-01, S2-05). `v3/shoot.png`, `v3/shoot-jpeg.png`
+- Tab: ends on the datum (x = 456) in every state, so its width never changes with the message (longer recipe names push it out in 8 px steps). `Leica M6 + Tri-X 400` + `Developing 3 photos` (hidden when nothing is waiting, I7). The number always follows the verb and is followed by "photos", away from Canon's shots-left corner (R1).
+- Format: shown only when NOT RAW+JPEG, as what the camera is doing, `Saving JPEG only` or `Saving RAW only`, + sign. It replaces the developing note while it applies (`shoot-jpeg.png`).
+- Bar: the scale row; then `Av`, `1/125`, the cursor cell `f5.6` (the dial's value), `-1/3 EV`, then `ISO 400` and the battery at the right. The six groups are spread with equal gaps from margin to margin.
+- In Tv and M the cursor cell holds the shutter; in P there is no cursor cell and both values are plain white.
+- Magnify (S2-06): draw nothing. Recording (S2-08, V-10): tab with the recipe only.
 
-### 7.2 Viewfinder info screen (SF1, S1-01). `v3/viewfinder.png`, `v3/viewfinder-tv.png`
-- Title line, baseline 44: recipe name (M), 24 px, "3 photos developing" (S ink). Battery right.
-- Hero live plate: x 0-456, y 64-296. Quantity word (S onplate2) at (24, 104); value baseline y = 244: aperture as `f5.6` at L (f in onplate2); shutter as the number alone (L).
-- Right column, x = 488, baselines 112 / 168 / 224 / 280: `Av`, `1/125` (or `f5.6` in Tv/M), `ISO 400`, `Single shot`.
-- Exposure: `-1/3 EV` at baseline 344; scale x 32-688 at y = 384, labelled stops.
-- Footer: `Down Recipes` in the footer key grammar (OUR-KEY = down arrow, D5), right-aligned at 464. No arrow glyph: it would echo the meter needle.
-- M mode: shutter is the hero (main dial); aperture moves to the right column. P mode: no hero plate; the shutter/aperture pair goes into the plate's place at M size, unhighlighted.
+### 6.2 Viewfinder info screen (SF1, S1-01). `v3/viewfinder.png`, `-tv.png`, `-p.png`
+- Header: recipe + developing note.
+- Hero cursor plate x 0-456, y 64-296: the mode in words (S onplate2: "Aperture priority", "Shutter priority") centred at y 108; value at L, centred, baseline 236. Av: `f5.6`. Tv and M: `1/125`.
+- Right column at x = 480, two rows across the hero's height: the other exposure value (144), `ISO 400` (256). All M, white. ISO never moves between modes.
+- Exposure: `-1/3 EV` at baseline 344; scale at y = 376.
+- Footer: Down triangle + `Recipes` on the left (OUR-KEY = Down, D5); `Drive Single` and the battery on the right.
+- **P (mbito: no hero plate):** the main dial shifts the pair together, so neither is the cursor. Both are drawn at L in white on the text margin, shutter over aperture (baselines 168 and 288: 23 px between the pair, 47 px to the header), with no words: the `f` and the fraction name themselves. The column's first row says "Program" (S grey, y 108, the plate's mode-line baseline); ISO stays at 256.
 
-### 7.3 Recipe picker (S3-01, S3-04, S3-07). `v3/picker.png`, `v3/picker-invalid.png`
-- Title "Recipes" (M) at baseline 44. "Stock Canon" is always the first row (S3-07).
-- Rows from y = 72, 48 px tall, 8 px gap. Name in M at x = 24.
-- The selected row opens in place to 112 px, full-bleed live plate: name (M onplate), the look in one sentence (S onplate), then three plain settings `Contrast soft   Grain fine   Glow light` (labels onplate2, values onplate). This replaces both A's and B's side panels, so the detail is literally the selected row (Ryan's fix).
-- In use: the word "In use", S ink (white), right-aligned at x = 696 on the name's baseline. Stronger than the grey error line (Ryan's fix) without competing with the names.
-- Unloadable: error sign, name in ink3, reason under it in S ink2 (only the "!" is bright). When selected, the plate opens with the reason and SET reads "Why".
-- Footer: `SET Load` (or `Why`), `INFO All settings`, `MENU Back`.
-- Long names (E1): truncate at the row's right limit with "..." (three periods, atlas has no ellipsis); the open row shows the full name on two lines if needed.
-- More rows than fit (S3-05): the list scrolls a row at a time; the open row stays fully on screen.
+### 6.3 Recipe picker (S3-01, S3-04, S3-07). `v3/picker.png`, `v3/picker-invalid.png`
+- Header "Recipes". Rows from y = 64; "Stock Canon" is always first (S3-07).
+- The selected row opens in place to 112 px as the cursor plate: name (M), the look in one sentence (S), then `Contrast soft  Grain fine  Glow light` (names onplate2, values onplate). The detail belongs to the row (Ryan's fix).
+- In use: the word "In use", S white, right-aligned on the name's baseline (stronger than the grey error reason, Ryan's fix).
+- Unloadable: name white, sign right after it, reason under it in S grey (only the "!" is bright, Ryan's fix). Selected: the plate opens to 88 px with the reason in black, and the footer drops SET (`INFO All settings`, `MENU Back`).
+- Footer: `SET Load`, `INFO All settings`, `MENU Back`.
+- Long names (E1): truncate at the row's right limit with "..."; the open row may wrap the name to two lines.
+- Long lists (S3-05): scroll a row at a time; the open row is kept fully on screen.
 
-### 7.4 Darkroom (S4 D-02, D-12). `v3/darkroom.png`
-- Title "Darkroom" (M), baseline 44.
-- Status sentence (M ink): "16 photos waiting to develop". The number is always inside a sentence with "photos", never alone or large (R1).
-- One-line explainer (S ink2): "Developing goes on between shots and stops when you half-press."
-- Queue track (5.7) at y 160, "6 done" (S ink) + "Now IMG_4821, Leica M6 + Tri-X 400" (S ink2) under it.
-- Rows: "Develop all now" (live plate when selected; right note "Camera is busy until done" in S onplate), "Develop between shots" with `On` / `Off` at the right (Left/Right toggles; Off = manual, T2), failed row (error sign + S ink sentence).
-- Footer: `SET Develop`, `INFO Why it failed`, `MENU Back`.
-- D-01 (nothing waiting): status sentence "Nothing waiting to develop", no track, "Develop all now" row in ink3 and not selectable; selection starts on "When".
-- D-07 (done): status "All photos developed" for 2-4 s, then D-01. No animation.
+### 6.4 Darkroom (S4 D-02 with D-12). `v3/darkroom.png`
+- Header "Darkroom". Status sentence (M): "16 photos waiting to develop"; explanation (S grey): "Stops whenever you half-press."
+- Track (5.8) at y 152; "6 developed so far" under it, then the failure line "1 photo couldn't be developed" + sign (status block). Actions start at y 264.
+- Rows: "Develop all now" (cursor when selected; second line "The camera is busy until all 16 are done."), "Develop between shots" with a stepper value (On / Off; Off = manual, T2).
+- Footer: `SET Develop all now`, `INFO Why it failed`, `MENU Back`.
+- D-01 (nothing waiting): "Nothing waiting to develop", no track, the "Develop all now" row reads "Nothing to develop" and SET is not offered. D-07 (done): "All photos developed" for 2-4 s, then D-01. No animation.
 
-## 8. Seams with Canon
-- Our full screens are black like Canon's, so the repaint flash (SM12) is dark to dark. The only light area is the hero plate, which Canon never paints over in a way that flashes a different colour behind it.
-- Canon's own LV bar, when we cannot hide it (S2-04), wins: we draw only the top-left plate, never a second set of values (SM10).
+## 7. Seams with Canon
+- Our full screens are black like Canon's, so the repaint flash (SM12) is dark to dark.
+- When Canon's own LV bar can't be hidden (S2-04), we draw only the tab, never a second set of values (SM10).
 
-## 9. Coverage of Otis's inventory in this round
-Drawn: S2-01, S2-05 (shoot); SF1 / S1-01, S1-22 in Av and Tv (viewfinder); S3-01, S3-04, S3-07 (picker, two selections); S4 D-02 with D-12 (darkroom).
-Specified in words above, not drawn: S2-06, S2-08, V-10, S1-23, P and M modes, E1, S3-05, D-01, D-07.
-Not designed yet (same rules apply; next pass): toasts T-01..T-11, dialogs DLG-01..04, hub S5, settings S6, help S8, no-recipe and drift states (S1-02..04, S2-02/03), card and battery states, flipped screen (V-03/V-04), first-run B2.
+## 8. Coverage of Otis's inventory
+Drawn: S2-01, S2-05, Q-state format warning (shoot); SF1/S1-01 in Av, Tv and P (viewfinder); S3-01, S3-04, S3-07 (picker, normal and unloadable selected); S4 D-02 with D-12 (darkroom).
+Specified here, not drawn: S2-06, S2-08/V-10, S1-23, M mode, E1, S3-05, D-01, D-07.
+Not designed yet (same rules apply): toasts T-01..T-11, dialogs DLG-01..04, hub S5, settings S6, help S8, no-recipe and drift states (S1-02..04, S2-02/03), card and battery states, flipped screen (V-03/V-04), first run B2.

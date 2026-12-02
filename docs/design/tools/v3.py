@@ -22,18 +22,20 @@ from pixui import Canvas, save, W, H  # noqa: E402
 LV_DIR = os.environ.get("T3I_LV_DIR", os.path.expanduser("~/ryan-work/t3i-film/lv"))
 
 BOLD = "ibmplexsanscondensed_IBMPlexSansCondensed-Bold.ttf"
-SIZES = {"S": 19, "M": 28, "L": 116}
+SIZES = {"S": 20, "M": 28, "L": 116}
 pixui.FONTS.clear()
 pixui.FONTS.update({k: (BOLD, v) for k, v in SIZES.items()})
+# S (status, units, keys, explanations) in SemiBold: at 20 px 1-bit the Bold
+# counters clot. Still one face per size, so no extra atlas.
+pixui.FONTS["S"] = ("ibmplexsanscondensed_IBMPlexSansCondensed-SemiBold.ttf", SIZES["S"])
 pixui._fcache.clear()
 
 # roles -> fixed palette indices (see design-system.md, "Palette")
 pixui.TOK.update({
     "ground": 2,     # black
     "ink": 1,        # white #EBEBEB: values, names
-    "ink2": 66,      # grey #AAAAAA: units, secondary text (9.0:1 on black)
-    "ink3": 56,      # grey #7C7C7C: disabled, minor ticks (5.0:1 on black)
-    "rule": 45,      # grey #373737: tracks (non-text only)
+    "ink2": 66,      # grey #AAAAAA: DESCRIBES only: units, key names, explanations,
+                     # scale graphics (9.0:1). Values and names are white. Never "disabled".
     "plate": 1,      # light plate = live
     "onplate": 2,    # text on plate
     "onplate2": 47,  # grey #404040 on plate (8.7:1)
@@ -91,7 +93,10 @@ RECIPES = [
          p=[("Contrast", "soft"), ("Grain", "fine"), ("Glow", "light")]),
     dict(name="Fuji + Pro 400H", look="Cool, airy color, gentle greens.",
          p=[("Contrast", "soft"), ("Grain", "fine"), ("Glow", "none")]),
-    dict(name="Canon F-1 + Ektar 100", bad="Can't load: contrast is 9, allowed -4 to 4."),
+    dict(name="Canon F-1 + Ektar 100", bad="Can't load: contrast is 9, allowed -4 to +4."),
+]
+RECIPES_LONG = RECIPES + [
+    dict(name="Leica M6 + HP5 Plus", look="Black and white, softer than Tri-X."),
 ]
 
 
@@ -116,15 +121,22 @@ def finish(c, bg, outdir, name):
 
 
 # ------------------------------------------------------------------ components
-def live_plate(c, x, y, w, h):
-    """The live signal: light plate, red index bar along its bottom edge."""
+def plate(c, x, y, w, h, live=True):
+    """The cursor plate. live=True adds the red index bar along its bottom edge:
+    'the dial / SET acts on this now'. A selected row that SET cannot act on
+    (an unloadable recipe, a disabled action) gets the plate without the bar."""
     c.rect(x, y, w, h, "plate")
-    c.rect(x, y + h - INDEX_H, w, INDEX_H, "index")
+    if live:
+        c.rect(x, y + h - INDEX_H, w, INDEX_H, "index")
 
 
-def unit_value(c, x, base, unit, val, size="M", ufg="ink2", vfg="ink", gap=None, after=False):
-    """Grammar, everywhere: units, not names. The unit is grey, the value white,
-    SAME size, one line, where photographers write it: f5.6, ISO 400, -1/3 EV.
+live_plate = plate
+
+
+def unit_value(c, x, base, unit, val, size="M", ufg="ink", vfg="ink", gap=None, after=False):
+    """Grammar, everywhere: units, not names. Unit and value are ONE token in
+    one tone, same size, one line, as photographers write it: f5.6, ISO 400,
+    -1/3 EV (a grey unit drops out in sun and leaves a bare "400").
     Returns width."""
     if after:
         w = c.text(x, base, val, size, vfg) + 6
@@ -136,9 +148,11 @@ def unit_value(c, x, base, unit, val, size="M", ufg="ink2", vfg="ink", gap=None,
     return w + c.text(x + w, base, val, size, vfg)
 
 
-def uv_width(c, unit, val, size="M", gap=None):
+def uv_width(c, unit, val, size="M", gap=None, after=False):
     if not unit:
         return c.tw(val, size)
+    if after:
+        return c.tw(val, size) + 6 + c.tw(unit, size)
     g = gap if gap is not None else (3 if len(unit) == 1 else 8)
     return c.tw(unit, size) + g + c.tw(val, size)
 
@@ -150,29 +164,33 @@ def needle(c, cx, y, w, tok="ink"):
         c.rect(cx - half + r, y - half - 1 + r, w - 2 * r, 1, tok)
 
 
+TICKS = {"bar": (10, 16, 24, 21), "big": (10, 20, 28, 23)}  # third, stop, zero, needle
+
+
 def scale(c, x, y, w, value, big=False, labels=True, lo=-9, hi=9):
     """Exposure scale, -3..+3 in thirds, agreeing with the printed value.
-    A 2 px grey baseline at y; ticks hang below it (thirds short, stops taller,
-    zero tallest and white); a solid wedge needle points down at the reading.
-    A needle on a ruler, never filled cells, so it can't read as a count (R1)."""
+    2 px baseline; 3 px ticks hang below it (thirds, taller stops, tallest zero
+    in white); a solid wedge needle points down at the reading. Graphics in
+    ink2/ink only. A needle on a ruler, never cells, so it can't read as a count."""
+    t3, ts, t0, nw = TICKS["big" if big else "bar"]
     n = hi - lo
-    k = 2 if big else 1
-    c.rect(x, y, w, 2, "ink3")
+    c.rect(x, y, w, 2, "ink2")
     for i in range(n + 1):
         s = lo + i
         tx = x + round(i * (w - 3) / n)
         if s == 0:
-            c.rect(tx, y, 3, 14 * k, "ink")
+            c.rect(tx, y, 3, t0, "ink")
         elif s % 3 == 0:
-            c.rect(tx, y, 3, 10 * k, "ink2")
+            c.rect(tx, y, 3, ts, "ink2")
         else:
-            c.rect(tx, y, 3, 5 * k, "ink3")
+            c.rect(tx, y, 3, t3, "ink2")
         if labels and s % 3 == 0:
             t = "0" if s == 0 else (("+" if s > 0 else "-") + str(abs(s) // 3))
-            c.text(tx + 1, y + 14 * k + 24, t, "S", "ink2" if s else "ink", align="center")
+            c.text(tx + 1, y + t0 + 24, t, "S", "ink2" if s else "ink", align="center")
     if value is not None:
         px = x + round((value - lo) * (w - 3) / n) + 1
-        needle(c, px, y - 3, 23 if big else 17)
+        needle(c, px, y - 3, nw)
+    return [x, x + w]
 
 
 def bang(c, x, y, s=24, on_plate=False):
@@ -185,166 +203,243 @@ def bang(c, x, y, s=24, on_plate=False):
     c.rect(x + (s - bw) // 2, y + s - 7, bw, 4, cut)
 
 
-def keys(c, items, base=464):
+def tri(c, x, y, h, d, tok):
+    """Solid triangle h px tall; d = 'left' | 'right' | 'down'."""
+    half = h // 2
+    for r in range(h):
+        k = half - abs(r - half)
+        if d == "right":
+            c.rect(x, y + r, k + 1, 1, tok)
+        elif d == "left":
+            c.rect(x + half - k, y + r, k + 1, 1, tok)
+    if d == "down":
+        for r in range(half + 1):
+            c.rect(x + r, y + r, h - 2 * r, 1, tok)
+
+
+def stepper(c, xr, base, val, fg="ink"):
+    """A value Left/Right changes, right-aligned at xr: the value between two
+    small grey arrows (the same cue Canon's own menus use). No switch widget."""
+    x = xr - 8
+    tri(c, x - 2, base - 18, 17, "right", "ink2")
+    x -= 16
+    w = c.text(x, base, val, "M", fg, align="right")
+    tri(c, x - w - 20, base - 18, 17, "left", "ink2")
+
+
+KEY_X = {"SET": M, "INFO": 200, "MENU": 424}
+
+
+def keys(c, items, base=464, dim=()):
+    """Footer key line in fixed slots (a key never moves when another is absent).
+    Same grammar as unit + value: key name grey, action white."""
     x = M
     for k, v in items:
-        x += c.text(x, base, k, "S", "ink") + 8
-        x += c.text(x, base, v, "S", "ink2") + 32
+        if k == "Down":
+            tri(c, x, base - 13, 13, "down", "ink2")
+            x += 13 + 8
+        else:
+            x += c.text(x, base, k, "S", "ink2") + 8
+        # an action that isn't available is described, not offered: grey
+        if k in dim:
+            # SET keeps its place but offers nothing: the key name alone, grey
+            x += 40 - 8
+            continue
+        x += c.text(x, base, v, "S", "ink") + 40
+
+
+BATT_W = 36
 
 
 def battery(c, x, y, level, tok="ink"):
-    c.battery(x, y, level, tok)
+    """36x18 battery, 2 px stroke, 3 segments (bigger than pixui's 28x14 so it
+    reads at arm's length beside M values)."""
+    c.frame(x, y - 2, 32, 18, 2, tok)
+    c.rect(x + 32, y + 3, 4, 8, tok)
+    for i in range(level):
+        c.rect(x + 4 + i * 8, y + 2, 7, 10, tok)
 
 
-def recipes_hint(c, base=464):
-    """OUR-KEY hint in the footer key grammar: key name white, action grey."""
-    w = c.tw("Down", "S") + 8 + c.tw("Recipes", "S")
-    x = W - M - w
-    x += c.text(x, base, "Down", "S", "ink") + 8
-    c.text(x, base, "Recipes", "S", "ink2")
+def dev_text(n):
+    return f"Developing {n} photo" + ("" if n == 1 else "s")
+
+
+def status_line(c, base, recipe, dev, warn=None, x=M):
+    """Recipe (white) then ONE status: a warning (sign + white words) beats the
+    developing note (grey). Both S."""
+    x += c.text(x, base, recipe, "S", "ink") + 48
+    if warn:
+        w = c.text(x, base, warn, "S", "ink")
+        bang(c, x + w + 10, base - 17, 20)
+    elif dev:
+        c.text(x, base, dev, "S", "ink2")
 
 
 # ------------------------------------------------------------------ screens
-# Layout rule: plates never float. Every plate (black over live view, or the light
-# live plate) runs flush to at least one screen edge, so it reads as part of the
-# frame, not as a card or chip.
+# Layout rules: plates never float (every plate touches a screen edge); plate
+# edges sit on the 8 px grid at fixed widths, never at the end of the text.
+DATUM = 456          # the one vertical: hero plate edge, shoot tab edge
+COL2 = DATUM + 24    # right column text
+HERO = (0, 64, DATUM, 232)
 
-def shoot(outdir, name="shoot", bgname="lv_trix.png"):
-    """S2-01 / S2-05: live view, Canon's bar hidden, ours along the bottom."""
+
+def foot_state(c, base, drive=None):
+    """Camera state, always bottom-right: drive (S white) then battery."""
+    battery(c, W - M - BATT_W, base - 16, 3)
+    if drive:
+        x = W - M - BATT_W - 32 - c.tw("Drive", "S") - 8 - c.tw(drive, "S")
+        x += c.text(x, base, "Drive", "S", "ink2") + 8
+        c.text(x, base, drive, "S", "ink")
+
+
+def shoot(outdir, name="shoot", bgname="lv_trix.png", fmt=None):
+    """S2-01 / S2-05: live view, Canon's bar hidden, ours along the bottom.
+    fmt: None when RAW+JPEG (nothing shown), else 'RAW off' / 'JPEG off'."""
     c = Canvas("clear")
     r = SHOT
-    # one top plate, flush top-left: the look, and what is still developing
-    ph, tb = 40, 28
-    dev = f"{r['developing']} photos developing"
-    nw = M + c.tw(r["recipe"], "S") + 32 + c.tw(dev, "S") + M
-    c.rect(0, 0, nw, ph, "ground")
-    x = M + c.text(M, tb, r["recipe"], "S", "ink") + 32
-    c.text(x, tb, dev, "S", "ink2")
+    dev = dev_text(r["developing"])
+    # the tab ends on the datum (the viewfinder hero's edge) in every state, so
+    # it never changes width with its message; longer text snaps out by 8 px
+    tw_ = M + c.tw(r["recipe"], "S") + 48 + (c.tw(fmt, "S") + 30 if fmt else c.tw(dev, "S")) + M
+    tw_ = max(DATUM, -(-tw_ // G) * G)
+    c.rect(0, 0, tw_, 40, "ground")
+    status_line(c, 28, r["recipe"], dev, fmt)
 
-    # bottom bar: flush, opaque, 72 px (9 grid units)
-    bh = 72
+    # bottom bar, 104 px: a full-width exposure scale (the viewfinder's scale,
+    # unlabelled) over one row of values. Thirds are 37 px apart, readable at 1x.
+    bh = 112
     y0 = H - bh
     c.rect(0, y0, W, bh, "ground")
-    base = y0 + 46
-    x = M
-    x += c.text(x, base, r["mode"], "M", "ink") + 24
-    x += c.text(x, base, r["tv"], "M", "ink") + 24
-    # live value: the plate fills the bar's height; red index on the frame edge
+    scale(c, M + 16, y0 + 24, W - 2 * M - 32, r["ev"], labels=False)
+    base = H - 22
+    # values row: six groups spread evenly between the margins (equal gaps)
     pw = uv_width(c, "f", r["av"]) + 40
-    live_plate(c, x, y0, pw, bh)
-    unit_value(c, x + 20, base, "f", r["av"], ufg="onplate2", vfg="onplate")
-    x += pw + 24
-    evw = c.tw(ev_text(r["ev"]), "M") + 6 + c.tw("EV", "M")
-    right = W - M - 28 - 24 - uv_width(c, "ISO", r["iso"]) - 24 - evw - 16
-    scale(c, x, y0 + 38, right - x, r["ev"], labels=False)
-    unit_value(c, right + 16, base, "EV", ev_text(r["ev"]), after=True)
-    xi = W - M - 28 - 24 - uv_width(c, "ISO", r["iso"])
-    unit_value(c, xi, base, "ISO", r["iso"])
-    battery(c, W - M - 28, base - 16, 3)
+    widths = [c.tw(r["mode"], "M"), c.tw(r["tv"], "M"), pw,
+              uv_width(c, "EV", ev_text(r["ev"]), after=True), uv_width(c, "ISO", r["iso"]), BATT_W]
+    gap = (W - 2 * M - sum(widths)) / (len(widths) - 1)
+    xs, x = [], M
+    for w in widths:
+        xs.append(round(x)); x += w + gap
+    c.text(xs[0], base, r["mode"], "M", "ink")
+    c.text(xs[1], base, r["tv"], "M", "ink")
+    plate(c, xs[2], H - 56, pw, 56)
+    unit_value(c, xs[2] + 20, base, "f", r["av"], ufg="onplate", vfg="onplate")
+    unit_value(c, xs[3], base, "EV", ev_text(r["ev"]), after=True)
+    unit_value(c, xs[4], base, "ISO", r["iso"])
+    foot_state(c, base)
     return finish(c, lv(bgname), outdir, name)
 
 
 def viewfinder(outdir, live="av", name="viewfinder"):
-    """SF1 / S1-01: the info screen we fully cover while shooting through the finder."""
+    """SF1 / S1-01: the info screen we fully cover while shooting through the finder.
+    live: 'av' (aperture on the dial), 'tv' (shutter; also M), 'p' (program: no plate)."""
     c = Canvas("ground")
     r = dict(SHOT)
-    if live == "tv":
-        r.update(mode="Tv")
-    c.text(M, 44, r["recipe"], "M", "ink")
-    c.text(M + c.tw(r["recipe"], "M") + 24, 43, f"{r['developing']} photos developing", "S", "ink")
-    battery(c, W - M - 28, 28, 3)
+    r["mode"] = {"av": "Av", "tv": "Tv", "p": "P"}[live]
+    status_line(c, 40, r["recipe"], dev_text(r["developing"]))
 
-    # hero: the value the main dial moves, huge, on the light plate, flush left
-    py, pw, ph = 64, 456, 232
-    live_plate(c, 0, py, pw, ph)
-    if live == "av":
-        c.text(M, py + 40, "Aperture", "S", "onplate2")
-        unit_value(c, M - 4, py + 180, "f", r["av"], size="L", ufg="onplate2", vfg="onplate", gap=2)
+    hx, hy, hw, hh = HERO
+    cx = hx + hw // 2
+    if live in ("av", "tv"):
+        # hero: the value the main dial moves, centred on the light plate. At L
+        # the unit takes the value's tone: a grey "f" this big reads as a glitch.
+        plate(c, hx, hy, hw, hh)
+        word, val = ("Aperture priority", "f" + r["av"]) if live == "av" else ("Shutter priority", r["tv"])
+        c.text(cx, hy + 44, word, "S", "onplate2", align="center")
+        c.text(cx, hy + 172, val, "L", "onplate", align="center")
+        other = ("", r["tv"]) if live == "av" else ("f", r["av"])
     else:
-        c.text(M, py + 40, "Shutter", "S", "onplate2")
-        c.text(M - 4, py + 180, r["tv"], "L", "onplate")
+        # P: the dial shifts the pair together, so neither is singled out: no
+        # plate, both at hero size, white, stacked in the hero's place
+        # stacked on the text margin; each named in grey after it, on its
+        # baseline, the way "EV" trails its value
+        # the pair sits closer to each other (23 px) than to the header (47 px)
+        for base, val in ((hy + 104, r["tv"]), (hy + 224, "f" + r["av"])):
+            c.text(M - 4, base, val, "L", "ink")
+        other = None
 
-    # everything else, stepped back: grey label + white value, one size, one line
-    x = pw + 32
-    rows = [("", r["mode"])]
-    rows.append(("", r["tv"]) if live == "av" else ("f", r["av"]))
-    rows += [("ISO", r["iso"]), ("", "Single shot")]
-    for i, (k, v) in enumerate(rows):
-        unit_value(c, x, 112 + 56 * i, k, v)
+    # the mode is said in words (it describes how the values are set), never
+    # as a value: on the plate's top line in Av/Tv, at the top of the column in P.
+    # Right column, two rows across the hero's height: the other value, then ISO
+    # (ISO never moves between modes).
+    if other:
+        unit_value(c, COL2, 144, *other)
+    else:
+        c.text(COL2, hy + 44, "Program", "S", "ink2")
+    unit_value(c, COL2, 256, "ISO", r["iso"])
 
-    # exposure: one label, one value, one scale (third stops, agrees with value)
     unit_value(c, M, 344, "EV", ev_text(r["ev"]), after=True)
-    scale(c, M + 8, 384, W - 2 * M - 16, r["ev"], big=True)
-    recipes_hint(c)
+    scale(c, M + 16, 376, W - 2 * M - 32, r["ev"], big=True)
+    keys(c, [("Down", "Recipes")])
+    foot_state(c, 464, "Single")
     return finish(c, None, outdir, name)
 
 
-def picker(outdir, sel=2, name="picker"):
+def header(c, text):
+    """Every full screen opens with the same S band at baseline 40: the screen's
+    name (or, on the viewfinder, the recipe and its status)."""
+    c.text(M, 40, text, "S", "ink")
+
+
+def picker(outdir, sel=2, name="picker", items=None):
     """S3-01/S3-04: list; the selected row opens in place and carries its own detail."""
+    items = items or RECIPES
     c = Canvas("ground")
-    c.text(M, 44, "Recipes", "M", "ink")
-    y = 72
+    header(c, "Recipes")
+    y = 64
     rh, oh = 48, 112
-    for i, rc in enumerate(RECIPES):
+    for i, rc in enumerate(items):
         on = i == sel
-        h = oh if on else rh
         bad = rc.get("bad")
-        x = M
+        h = (88 if bad else oh) if on else rh
         if on:
-            live_plate(c, 0, y, W, h)
-            fg = "onplate"
-        else:
-            fg = "ink3" if bad else "ink"
+            plate(c, 0, y, W, h)
+        fg = "onplate" if on else "ink"
         base = y + 34
+        w = c.text(M, base, rc["name"], "M", fg)
         if bad:
-            bang(c, x, y + 12, 24, on_plate=on)
-            x += 36
-        c.text(x, base, rc["name"], "M", fg)
+            bang(c, M + w + 12, y + 12, 24, on_plate=on)
         if rc.get("loaded"):
             c.text(W - M, base - 1, "In use", "S", "onplate" if on else "ink", align="right")
         if on:
-            c.text(x, base + 32, rc.get("bad") or rc["look"], "S", "onplate")
+            c.text(M, base + 32, rc.get("bad") or rc["look"], "S", "onplate")
             if rc.get("p"):
-                xx = x
+                xx = M
                 for k, v in rc["p"]:
                     xx += c.text(xx, base + 60, k, "S", "onplate2") + 6
                     xx += c.text(xx, base + 60, v, "S", "onplate") + 24
         elif bad:
-            c.text(x, base + 26, rc["bad"], "S", "ink2")
+            c.text(M, base + 26, rc["bad"], "S", "ink2")
             h += 24
         y += h + 8
-    sel_bad = RECIPES[sel].get("bad")
-    keys(c, [("SET", "Why" if sel_bad else "Load"), ("INFO", "All settings"), ("MENU", "Back")])
+    sel_bad = items[sel].get("bad")
+    ks = [("INFO", "All settings"), ("MENU", "Back")]
+    keys(c, ks if sel_bad else [("SET", "Load")] + ks)
     return finish(c, None, outdir, name)
 
 
 def darkroom(outdir):
     """S4 D-02 (develops between shots, running) with one failed photo (D-12)."""
     c = Canvas("ground")
-    c.text(M, 44, "Darkroom", "M", "ink")
+    header(c, "Darkroom")
+    c.text(M, 96, "16 photos waiting to develop", "M", "ink")
+    c.text(M, 128, "Stops whenever you half-press.", "S", "ink2")
 
-    # status in words; the number lives inside a sentence, never alone (R1)
-    c.text(M, 104, "16 photos waiting to develop", "M", "ink")
-    c.text(M, 136, "Developing goes on between shots and stops when you half-press.", "S", "ink2")
+    tw_ = W - 2 * M
+    c.frame(M, 152, tw_, 12, 2, "ink2")  # outline + white fill: a solid grey remainder is 1.4:1 against the white
+    c.rect(M, 152, int(tw_ * 6 / 23), 12, "ink")  # 6 done of 6 + 16 waiting + 1 failed
+    c.text(M, 192, "6 developed so far", "S", "ink2")
+    w = c.text(M, 224, "1 photo couldn't be developed", "S", "ink")
+    bang(c, M + w + 10, 224 - 17, 20)
 
-    # progress of what's queued: one continuous track, never cells
-    c.rect(M, 160, W - 2 * M, 8, "ink3")
-    c.rect(M, 160, int((W - 2 * M) * 6 / 22), 8, "ink")
-    c.text(M, 196, "6 done", "S", "ink")
-    c.text(M + c.tw("6 done", "S") + 16, 196, "Now IMG_4821, Leica M6 + Tri-X 400", "S", "ink2")
-
-    # actions: the selected one is the live plate (full width, flush)
-    y = 224
-    live_plate(c, 0, y, W, 64)
-    c.text(M, y + 40, "Develop all now", "M", "onplate")
-    c.text(W - M, y + 39, "Camera is busy until done", "S", "onplate", align="right")
-    y += 72
+    y = 264
+    plate(c, 0, y, W, 80)
+    c.text(M, y + 36, "Develop all now", "M", "onplate")
+    c.text(M, y + 62, "The camera is busy until all 16 are done.", "S", "onplate")
+    y += 88
     c.text(M, y + 36, "Develop between shots", "M", "ink")
-    c.text(W - M, y + 36, "On", "M", "ink", align="right")
-    y += 56
-    bang(c, M, y + 16, 24)
-    c.text(M + 36, y + 34, "1 photo couldn't be developed", "S", "ink")
-    keys(c, [("SET", "Develop"), ("INFO", "Why it failed"), ("MENU", "Back")])
+    stepper(c, W - M, y + 36, "On")
+    keys(c, [("SET", "Develop all now"), ("INFO", "Why it failed"), ("MENU", "Back")])
     return finish(c, None, outdir, "darkroom")
 
 
@@ -354,7 +449,9 @@ if __name__ == "__main__":
     rep = {}
     for fn in (shoot, viewfinder, picker, darkroom,
                lambda o: viewfinder(o, live="tv", name="viewfinder-tv"),
-               lambda o: picker(o, sel=4, name="picker-invalid")):
+               lambda o: picker(o, sel=4, name="picker-invalid"),
+               lambda o: viewfinder(o, live="p", name="viewfinder-p"),
+               lambda o: shoot(o, name="shoot-jpeg", fmt="Saving JPEG only")):
         n, chk = fn(out)
         rep[n] = {k: chk[k] for k in ("indices", "banned", "outside_guaranteed")}
     print(json.dumps(rep))
