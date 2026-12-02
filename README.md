@@ -14,3 +14,6 @@ Our own add-on firmware for a Canon EOS Rebel T3i (600D, DIGIC 4) that makes it 
 - NO roll mode. Goal is to shoot in a way that mimics iconic vintage film cameras (Fuji, Leica, Canon) loaded with high-end film, while keeping the modern advantage of shooting as much as the card holds. No frame limits, no roll counters.
 - Defaults Lady applied pending his override: RAW+JPEG; recipe color carries into video (native only, no grain on video); starter recipes = a few translated classics, then his own. Grain timing: no rolls to "develop", so Ada decides between background-after-shot and on-demand batch.
 - Always show the photo after the shot (23:55). No "hide review" option, not even later.
+- Recipes are camera + film pairings (film = color/grain/halation; camera = crispness/vignette + a subtle nod in the shooting screen, not a full reskin).
+- Starter three: Leica M6 + Kodak Tri-X (B&W), Canon AE-1 + Kodak Portra 400 (warm color), Fuji + Fujicolor Pro 400H/Superia (cool greens). Brand names are personal-use only; rename if ever published.
+- Success target: >=70% of kept photos used straight from camera JPEG in first month (revisit after).
