@@ -29,3 +29,44 @@ Otis (ui-inventory): OUR-KEY = down arrow (not DISP). Canon-menu drift: keep use
 - v3 base approved (mbito 2026-12-02 07:43, "feels right"). Picks: RAW+J shown only when NOT RAW+JPEG; shoot top plate stays a tab; P mode has no hero plate. Next: Ryan proposes a signature mark, Iris 2+ rounds to bar (no self-imposed usage cap).
 - Signature mark REJECTED (mbito 2026-12-02 07:55): keep the square/symmetrical v3 plate. "Don't need distinctiveness for the sake of distinctiveness... I'm more of a clean lines guy." Drop "distinct" from the critic bar; bar = clarity, hierarchy, type, color, coherence, not-AI, not-retro.
 - (mbito 2026-12-02 21:00) Top bar shows just "Developing" (no count; count lives in darkroom). Big live-value plate INSET to the 24 px text margin (no longer touches left edge). Design of main screens DONE after this.
+
+## Developing
+
+Everything below runs on the T440p as a normal user. You need `arm-none-eabi-gcc` with `arm-none-eabi-newlib`, the host `gcc`, and Docker with your user in the `docker` group.
+
+### Layout
+- `src/app/`: our code. It includes only `src/plat/plat.h`, and the build enforces that.
+- `src/plat/`: the platform layer over DryOS and the Magic Lantern boot code.
+- `vendor/ml/`: Magic Lantern files, copied unmodified (GPLv2). See `NOTICE` and `vendor/ml/UPSTREAM.txt`.
+- `platform/600D.102/`: 600D firmware 1.0.2 headers, `platform.mk`, and `stubs.S`, which holds only the stubs we link.
+- `tests/host/`: PC unit tests. `tests/lint/`: self-test for the flash-write guard.
+- `tools/lint-forbidden-stubs.sh`: the flash-write guard. `tools/qemu/`: the qemu-eos Docker image and run script.
+
+### Build
+```
+make                # build/AUTOEXEC.BIN for the camera, then the flash-write guard
+make qemu-build     # build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (emulator only, hangs a real camera)
+make clean
+```
+Warnings are errors. Every build runs `tools/lint-forbidden-stubs.sh` over `stubs.S`, every object, both ELFs and `AUTOEXEC.BIN`. The build fails if anything refers to a flash or ROM erase, program or write, the bootflag or boot disk, a firmware update, or a Canon eventproc called by name (`call`). The photo flash is not affected.
+
+### Test
+```
+make test           # host unit tests + guard self-test + camera build with guard
+make test-host      # host unit tests only (system gcc, ASan/UBSan)
+make test-lint      # guard self-test, including a build that must fail on a forbidden stub
+```
+To add a host test, drop a `tests/host/test_<name>.c` that uses `t3i_test.h`. It is picked up automatically.
+
+### Emulator (qemu-eos)
+```
+make qemu-image                 # build the Docker image t3i-film/qemu-eos:4.2.1 (first time about 7 min on the T440p)
+tools/qemu/run.sh --version     # qemu starts and lists the 600D machine (no ROM needed)
+tools/qemu/run.sh --help
+```
+The emulator cannot boot the camera until we have a ROM dump from the sacrificial body. We never download Canon ROMs. Once the dump exists:
+1. Put it outside the repo as `~/t3i-roms/600D/ROM0.BIN` and `~/t3i-roms/600D/ROM1.BIN`. `run.sh` refuses a ROM dir inside the repo, and `.gitignore` blocks `ROM*.BIN`.
+2. Run `tools/qemu/run.sh` to boot Canon's firmware. Connect a VNC viewer to `127.0.0.1:5900`, or pass `--display none`.
+3. Run `tools/qemu/run.sh --boot --sd <card image>` to load `AUTOEXEC.BIN` from a card image. The script that builds that image comes in M1.
+
+`run.sh` only accepts image files. It refuses block devices and anything under `/dev`, `/run/media`, `/media` or `/mnt`, so a real SD card is never touched.
