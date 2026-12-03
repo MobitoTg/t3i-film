@@ -1,0 +1,146 @@
+# t3i-film: add-on firmware for the Canon EOS 600D (fw 1.0.2).
+#
+#   make              build/AUTOEXEC.BIN (camera build) + forbidden-stub lint
+#   make qemu-build   build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (hangs real cameras!)
+#   make test         host unit tests + lint self-test + lint on the camera build
+#   make qemu-image   build the qemu-eos Docker image (slow, once)
+#   make clean
+#
+# The boot chain mirrors Magic Lantern's platform/Makefile (dev branch): ML removed its
+# own "minimal" build in 2024, so we drive the same steps from here. See NOTICE.
+
+PLATFORM_DIR := platform/600D.102
+include $(PLATFORM_DIR)/platform.mk
+
+ML       := vendor/ml
+BUILD    ?= build
+CONFIG_QEMU ?= n
+
+CROSS   ?= arm-none-eabi-
+CC      := $(CROSS)gcc
+LD      := $(CROSS)ld
+OBJCOPY := $(CROSS)objcopy
+NM      := $(CROSS)nm
+HOST_CC ?= gcc
+
+# Toolchain runtime: libgcc + newlib from the installed toolchain (ML ships prebuilt
+# copies of both; we use the system ones instead).
+LIBGCC := $(shell $(CC) -march=$(PLATFORM_ARCH) -print-libgcc-file-name)
+LIBC   := $(shell $(CC) -march=$(PLATFORM_ARCH) -print-file-name=libc.a)
+
+GIT_ID  := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
+
+# Compiler flags as in ML's Makefile.globals + platform/Makefile, with FATAL_WARNINGS=y.
+CFLAGS := -Os -D__ARM__ -nostdlib -march=$(PLATFORM_ARCH) -std=gnu99 -ggdb3 \
+    -Wall -Wextra -Werror -Werror-implicit-function-declaration -Wdouble-promotion \
+    -Winline -Wundef -Wnull-dereference -Wno-unused-parameter -Wno-unused-function -Wno-format \
+    -fomit-frame-pointer -fno-strict-aliasing -ffast-math -fsingle-precision-constant \
+    -fno-builtin-printf -fno-common -fno-extended-identifiers \
+    -DCONFIG_MAGICLANTERN=1 -DCONFIG_DEBUGMSG=0 \
+    -DCONFIG_$(MODEL)=1 -DCONFIG_$(MODEL)_$(FW_VERSION)=1 \
+    -DRESTARTSTART=$(RESTARTSTART) -DMAIN_FIRMWARE_ADDR=$(MAIN_FIRMWARE_ADDR) \
+    -DCAMERA_MODEL=\"$(MODEL)\" -DCONFIG_FW_VERSION=$(FW_VERSION) \
+    -DCURRENT_CAMERA_SIGNATURE=SIG_$(MODEL)_$(FW_VERSION) -DVERSION=\"$(GIT_ID)\" \
+    -MMD -MP
+# App code sees plat.h only (architecture §3); everything else also sees ML + platform headers.
+APP_INC := -Isrc/plat
+INC     := -I$(PLATFORM_DIR) -I$(ML)/src -I$(ML)/include $(APP_INC)
+ifeq ($(CONFIG_QEMU),y)
+    CFLAGS += -DCONFIG_QEMU
+endif
+# gcc 16 warns on one ML line (reboot.c busy_wait); keep vendor code byte-identical.
+VENDOR_CFLAGS := -Wno-error=unused-but-set-variable
+
+# --- payload ("magiclantern" in ML terms): relocated to RESTARTSTART, runs inside DryOS ---
+# entry.o must be first so copy_and_restart is the first code.
+PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o main.o)
+# --- loader (autoexec.bin at AUTOEXEC_BASE): checks fw signature, copies payload ---
+# footer.o must be last so xor_chk finds the footer at the end.
+LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cache.o)
+
+LINT_INPUTS = $(PLATFORM_DIR)/stubs.S $(PAYLOAD_OBJS) $(LOADER_OBJS) $(BUILD)/footer.o \
+              $(BUILD)/magiclantern $(BUILD)/autoexec $(BUILD)/AUTOEXEC.BIN
+
+.PHONY: all lint qemu-build test test-host test-lint qemu-image qemu-help clean
+.DELETE_ON_ERROR:
+
+all: $(BUILD)/lint.ok
+
+$(BUILD):
+	@mkdir -p $@
+
+$(BUILD)/%.o: $(ML)/src/%.c | $(BUILD)
+	$(CC) $(CFLAGS) $(VENDOR_CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/%.o: $(ML)/src/%.S | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/%.o: src/plat/%.c | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/%.o: src/app/%.c | $(BUILD)
+	$(CC) $(CFLAGS) $(APP_INC) -c -o $@ $<
+$(BUILD)/stubs.o: $(PLATFORM_DIR)/stubs.S | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+
+$(BUILD)/magiclantern.lds: $(ML)/src/magiclantern.lds.S | $(BUILD)
+	$(CC) -E $(filter-out -MMD -MP,$(CFLAGS)) $(INC) $< | grep -v '^#' > $@
+
+$(BUILD)/magiclantern: $(BUILD)/magiclantern.lds $(PAYLOAD_OBJS)
+	$(LD) -o $@ -N -T $(BUILD)/magiclantern.lds $(PAYLOAD_OBJS) $(LIBC) $(LIBGCC) -Map=$(BUILD)/magiclantern.map
+
+$(BUILD)/magiclantern.bin: $(BUILD)/magiclantern
+	$(OBJCOPY) -O binary $< $@
+
+# Shown by the loader on errors; reboot.c .incbin's it from the build dir.
+$(BUILD)/version.bin: FORCE | $(BUILD)
+	@printf '\n\nt3i-film %s\nCamera   : %s\nFirmware : %s\n\n' '$(GIT_ID)' '$(MODEL)' '$(FW_VERSION)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv $@.tmp $@
+
+$(BUILD)/reboot.o: $(ML)/src/reboot.c $(BUILD)/magiclantern.bin $(BUILD)/version.bin | $(BUILD)
+	$(CC) $(CFLAGS) $(VENDOR_CFLAGS) $(INC) -I$(BUILD) -c -o $@ $<
+
+$(BUILD)/autoexec: $(LOADER_OBJS) $(BUILD)/footer.o
+	$(LD) -o $@ -e _start -N -Ttext $(AUTOEXEC_BASE) $(LOADER_OBJS) $(LIBC) $(LIBGCC) $(BUILD)/footer.o --cref -Map=$(BUILD)/autoexec.map
+
+$(BUILD)/xor_chk: $(ML)/build_tools/xor_chk.c | $(BUILD)
+	$(HOST_CC) -O2 -o $@ $<
+
+$(BUILD)/AUTOEXEC.BIN: $(BUILD)/autoexec $(BUILD)/xor_chk
+	$(OBJCOPY) -O binary $< $@.tmp
+	$(BUILD)/xor_chk $@.tmp
+	mv $@.tmp $@
+	@stat -c '%n: %s bytes' $@
+
+# Runs on every build; the stamp keeps `make` idempotent.
+$(BUILD)/lint.ok: $(LINT_INPUTS) tools/lint-forbidden-stubs.sh
+	NM=$(NM) tools/lint-forbidden-stubs.sh $(LINT_INPUTS)
+	@touch $@
+
+lint:
+	@rm -f $(BUILD)/lint.ok
+	@$(MAKE) --no-print-directory $(BUILD)/lint.ok
+
+qemu-build:
+	$(MAKE) BUILD=build/qemu CONFIG_QEMU=y
+
+# --- tests ---
+test: test-host test-lint all
+	@echo "make test: all passed"
+
+test-host:
+	$(MAKE) -C tests/host run
+
+test-lint:
+	NM=$(NM) tests/lint/test-lint.sh
+
+# --- qemu-eos (Docker) ---
+qemu-image:
+	tools/qemu/build-image.sh
+
+qemu-help:
+	tools/qemu/run.sh --help
+
+clean:
+	rm -rf -- build
+
+FORCE:
+
+-include $(wildcard $(BUILD)/*.d)

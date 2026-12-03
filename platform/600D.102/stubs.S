@@ -1,0 +1,43 @@
+/** \file
+ * Entry points into the firmware image.
+ *
+ * These are the functions that we can call from our tasks
+ * in the Canon 1.0.2 firmware for the 600d.
+ *
+ */
+/*
+ * Copyright (C) 2011 Magic Lantern Team
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the
+ * Free Software Foundation, Inc.,
+ * 51 Franklin Street, Fifth Floor,
+ * Boston, MA  02110-1301, USA.
+ */
+
+#include <stub.h>
+
+.text
+// t3i-film: stripped to the stubs our code links against (architecture §13 step 3).
+// Each line is copied verbatim from Magic Lantern platform/600D.102/stubs.S
+// (dev @ 142472e9). Add stubs only as plat/ needs them; tools/lint-forbidden-stubs.sh
+// runs on every build and rejects flash/ROM, bootflag, firmware-update and
+// eventproc-by-name (call) stubs.
+
+/** Startup **/
+NSTUB(0xFF0197FC,  init_task)                               // passed as arg to create_init_task, look for dmSetup
+
+/** Tasks **/
+NSTUB(    0x1A2C,  current_task)
+NSTUB(0xFF0714C4,  msleep)                                  // called from EV_GETDONE_CACHE param 0x64
+NSTUB(0xFF071578,  task_create)
