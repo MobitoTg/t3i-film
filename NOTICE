@@ -1,0 +1,35 @@
+t3i-film
+========
+
+The camera binary (AUTOEXEC.BIN) built from this repository is a combined work
+licensed under the GNU General Public License, version 2 (see LICENSE), because
+it links code from Magic Lantern.
+
+Third-party code
+----------------
+Magic Lantern (https://github.com/reticulatedpines/magiclantern_simplified)
+  Branch dev, commit 142472e95054d73640f50789ac0fd66325499d82 (2026-10-04).
+  License: GPLv2 (vendor/ml/COPYING). Copyright the Magic Lantern contributors;
+  individual copyright notices are kept in each file's header.
+
+  vendor/ml/            Boot loader and payload start-up code, headers, the
+                        hello-world reference (not built) and xor_chk.
+                        Copied unmodified. Exact list: vendor/ml/UPSTREAM.txt.
+  platform/600D.102/    consts.h, features.h, gui.h, internals.h: unmodified.
+                        stubs.S: reduced to the stubs our code links against,
+                        with a note added; kept lines are unmodified.
+                        platform.mk: values taken from ML's
+                        platform/600D.102/Makefile.
+  Makefile              The build steps mirror ML's platform/Makefile and
+                        Makefile.globals (compiler flags, link order, xor_chk).
+
+qemu-eos (https://github.com/reticulatedpines/qemu-eos), branch qemu-eos-v4.2.1,
+  is not included. tools/qemu/Dockerfile downloads and builds it inside a
+  container. License: GPLv2 (QEMU).
+
+Not included, ever: Canon ROM dumps or firmware files (Canon copyright).
+
+Our own code
+------------
+src/, tests/, tools/ and docs/ are written for t3i-film. Recipe files, fonts and
+UI art loaded from the card as data are separate works (architecture §3).

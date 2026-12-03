@@ -1,0 +1,5 @@
+/build/
+# Canon ROM dumps live in ~/t3i-roms/, never here (Canon copyright).
+ROM0.BIN
+ROM1.BIN
+*.ROM
