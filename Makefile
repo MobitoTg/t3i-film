@@ -84,7 +84,7 @@ $(BUILD)/magiclantern.lds: $(ML)/src/magiclantern.lds.S | $(BUILD)
 	$(CC) -E $(filter-out -MMD -MP,$(CFLAGS)) $(INC) $< | grep -v '^#' > $@
 
 $(BUILD)/magiclantern: $(BUILD)/magiclantern.lds $(PAYLOAD_OBJS)
-	$(LD) -o $@ -N -T $(BUILD)/magiclantern.lds $(PAYLOAD_OBJS) $(LIBC) $(LIBGCC) -Map=$(BUILD)/magiclantern.map
+	$(LD) -o $@ -N --no-warn-rwx-segments -T $(BUILD)/magiclantern.lds $(PAYLOAD_OBJS) $(LIBC) $(LIBGCC) -Map=$(BUILD)/magiclantern.map
 
 $(BUILD)/magiclantern.bin: $(BUILD)/magiclantern
 	$(OBJCOPY) -O binary $< $@
@@ -98,7 +98,7 @@ $(BUILD)/reboot.o: $(ML)/src/reboot.c $(BUILD)/magiclantern.bin $(BUILD)/version
 	$(CC) $(CFLAGS) $(VENDOR_CFLAGS) $(INC) -I$(BUILD) -c -o $@ $<
 
 $(BUILD)/autoexec: $(LOADER_OBJS) $(BUILD)/footer.o
-	$(LD) -o $@ -e _start -N -Ttext $(AUTOEXEC_BASE) $(LOADER_OBJS) $(LIBC) $(LIBGCC) $(BUILD)/footer.o --cref -Map=$(BUILD)/autoexec.map
+	$(LD) -o $@ -e _start -N --no-warn-rwx-segments -Ttext $(AUTOEXEC_BASE) $(LOADER_OBJS) $(LIBC) $(LIBGCC) $(BUILD)/footer.o --cref -Map=$(BUILD)/autoexec.map
 
 $(BUILD)/xor_chk: $(ML)/build_tools/xor_chk.c | $(BUILD)
 	$(HOST_CC) -O2 -o $@ $<
