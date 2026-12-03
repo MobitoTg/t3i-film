@@ -41,3 +41,6 @@ NSTUB(0xFF0197FC,  init_task)                               // passed as arg to 
 NSTUB(    0x1A2C,  current_task)
 NSTUB(0xFF0714C4,  msleep)                                  // called from EV_GETDONE_CACHE param 0x64
 NSTUB(0xFF071578,  task_create)
+
+/** Misc **/
+NSTUB(0xFF1F94BC,  vsnprintf)
