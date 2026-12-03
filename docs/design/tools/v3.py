@@ -276,11 +276,13 @@ def status_line(c, base, recipe, dev, warn=None, x=M):
 
 
 # ------------------------------------------------------------------ screens
-# Layout rules: plates never float (every plate touches a screen edge); plate
-# edges sit on the 8 px grid at fixed widths, never at the end of the text.
+# Layout rules: value plates (the viewfinder hero, the shoot chip) sit inside
+# the 24 px margin and touch no screen edge; list selection rows run full width
+# (a row highlight); black bands (shoot tab, shoot bar) touch edges. Plate edges
+# sit on the 8 px grid at fixed widths, never at the end of the text.
 DATUM = 456          # the one vertical: hero plate edge, shoot tab edge
 COL2 = DATUM + 24    # right column text
-HERO = (0, 64, DATUM, 232)
+HERO = (M, 64, DATUM - M, 232)   # inset to the text margin (mbito: clean lines)
 
 
 def foot_state(c, base, drive=None):
@@ -297,10 +299,10 @@ def shoot(outdir, name="shoot", bgname="lv_trix.png", fmt=None):
     fmt: None when RAW+JPEG (nothing shown), else 'RAW off' / 'JPEG off'."""
     c = Canvas("clear")
     r = SHOT
-    dev = dev_text(r["developing"])
+    dev = "Developing" if r["developing"] else None   # no count up here (R1); the count lives in the darkroom
     # the tab ends on the datum (the viewfinder hero's edge) in every state, so
     # it never changes width with its message; longer text snaps out by 8 px
-    tw_ = M + c.tw(r["recipe"], "S") + 48 + (c.tw(fmt, "S") + 30 if fmt else c.tw(dev, "S")) + M
+    tw_ = M + c.tw(r["recipe"], "S") + 48 + (c.tw(fmt, "S") + 30 if fmt else c.tw(dev or "", "S")) + M
     tw_ = max(DATUM, -(-tw_ // G) * G)
     c.rect(0, 0, tw_, 40, "ground")
     status_line(c, 28, r["recipe"], dev, fmt)
@@ -311,7 +313,7 @@ def shoot(outdir, name="shoot", bgname="lv_trix.png", fmt=None):
     y0 = H - bh
     c.rect(0, y0, W, bh, "ground")
     scale(c, M + 16, y0 + 24, W - 2 * M - 32, r["ev"], labels=False)
-    base = H - 22
+    base = H - 25   # centres the cap height in the chip's light part (424-466)
     # values row: six groups spread evenly between the margins (equal gaps)
     pw = uv_width(c, "f", r["av"]) + 40
     widths = [c.tw(r["mode"], "M"), c.tw(r["tv"], "M"), pw,
@@ -322,7 +324,7 @@ def shoot(outdir, name="shoot", bgname="lv_trix.png", fmt=None):
         xs.append(round(x)); x += w + gap
     c.text(xs[0], base, r["mode"], "M", "ink")
     c.text(xs[1], base, r["tv"], "M", "ink")
-    plate(c, xs[2], H - 56, pw, 56)
+    plate(c, xs[2], H - 56, pw, 48)   # live chip ends 8 px above the screen edge: no plate touches an edge
     unit_value(c, xs[2] + 20, base, "f", r["av"], ufg="onplate", vfg="onplate")
     unit_value(c, xs[3], base, "EV", ev_text(r["ev"]), after=True)
     unit_value(c, xs[4], base, "ISO", r["iso"])
@@ -336,7 +338,7 @@ def viewfinder(outdir, live="av", name="viewfinder"):
     c = Canvas("ground")
     r = dict(SHOT)
     r["mode"] = {"av": "Av", "tv": "Tv", "p": "P"}[live]
-    status_line(c, 40, r["recipe"], dev_text(r["developing"]))
+    status_line(c, 40, r["recipe"], "Developing" if r["developing"] else None)
 
     hx, hy, hw, hh = HERO
     cx = hx + hw // 2

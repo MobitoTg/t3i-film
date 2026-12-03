@@ -12,7 +12,7 @@ Four rules carry the system:
 1. **One signal.** Light plate + 6 px red bar = the cursor. Exactly one per screen. Red never means anything else (never error, never recording).
 2. **White is a value or a name; grey describes it.** White: values with their units, recipe and screen names, actions. Grey: key names (SET, INFO, MENU), explanations, the mode in words, scale graphics, the "Drive" label. No third meaning, and grey never means "disabled".
 3. **Units, not word labels.** Written as photographers write them, unit and value as ONE token in one tone, same size, one line: `f5.6`, `ISO 400`, `-1/3 EV`, `1/125`. A grey unit drops out in sun and leaves a bare "400" where Canon shows shots left (R1). No caption rows under values.
-4. **Plates are part of the frame.** Every plate (black over live view, or the light cursor) touches a screen edge. Text keeps the 24 px margin; plates may run to the edge.
+4. **Value plates sit inside the margin; bands and rows run to the edge.** The light plates that hold a value (the viewfinder hero, the shoot chip) stay inside the 24 px text margin and touch no screen edge (mbito: clean lines). Black bands over live view (the shoot tab and bar) and list selection rows (a row highlight) run to the screen edge.
 
 Not in the system: decoration, signature marks, film boxes, camera nods, per-recipe colours, segmented meters or cell strips (they read as frame counters, R1), switches or other phone widgets, animation.
 
@@ -60,7 +60,7 @@ Indices used in the mocks: 0, 1, 2, 8, 47, 66 (checked by the renderer on every 
 ### 5.1 Cursor plate
 - `plate` rectangle plus a 6 px `index` bar along its bottom edge, full plate width.
 - Content in onplate / onplate2 only.
-- Where it sits: the viewfinder hero runs from x = 0 to the datum (456); list selections run 0 to 720; the shoot cell is 56 px tall on the bar's bottom edge, so its red bar is the frame's bottom edge.
+- Where it sits: the viewfinder hero runs from the text margin (x = 24) to the datum (456); list selections run 0 to 720; the shoot chip is 48 px tall (y 424-472) and ends 8 px above the screen's bottom edge.
 - It stays on a selected row SET cannot act on (an unloadable recipe). The row says why itself (5.4), and the footer simply doesn't offer SET.
 - Rule for any light plate placed directly over live view (none in v1): add a 2 px black keyline (index 2) on its free sides; a white plate on a white sky is 1.0:1.
 
@@ -90,7 +90,7 @@ Indices used in the mocks: 0, 1, 2, 8, 47, 66 (checked by the renderer on every 
 
 ### 5.7 Over live view
 - Top-left tab: opaque black, 40 px tall, flush to the corner, sized to its words with 24 px padding on both sides. Recipe (S white), 48 px, then one status (developing in grey, or a format warning in white + sign).
-- Bottom bar: opaque black, 112 px, full width: the scale row (5.3, baseline 2 px at y 392) over the values row (baseline y = 458). The zero tick ends 8 px above the cursor cell.
+- Bottom bar: opaque black, 112 px, full width: the scale row (5.3, baseline 2 px at y 392) over the values row (baseline y = 455, centring the cap height in the chip). The zero tick ends 8 px above the chip.
 - Nothing else is drawn over the image. The centre stays clear for Canon's AF box, magnify frame, self-timer and face boxes, and the top-right stays clear for Canon's busy and card indicators (SM5).
 
 ### 5.8 Progress track (darkroom only)
@@ -99,7 +99,7 @@ Indices used in the mocks: 0, 1, 2, 8, 47, 66 (checked by the renderer on every 
 ## 6. Screens
 
 ### 6.1 Shoot: live view overlay (S2-01, S2-05). `v3/shoot.png`, `v3/shoot-jpeg.png`
-- Tab: ends on the datum (x = 456) in every state, so its width never changes with the message (longer recipe names push it out in 8 px steps). `Leica M6 + Tri-X 400` + `Developing 3 photos` (hidden when nothing is waiting, I7). The number always follows the verb and is followed by "photos", away from Canon's shots-left corner (R1).
+- Tab: ends on the datum (x = 456) in every state, so its width never changes with the message (longer recipe names push it out in 8 px steps). `Leica M6 + Tri-X 400` + `Developing` (hidden when nothing is waiting, I7). No count up here: a number in the top bar reads as Canon's shots left (R1). The count lives in the darkroom.
 - Format: shown only when NOT RAW+JPEG, as what the camera is doing, `Saving JPEG only` or `Saving RAW only`, + sign. It replaces the developing note while it applies (`shoot-jpeg.png`).
 - Bar: the scale row; then `Av`, `1/125`, the cursor cell `f5.6` (the dial's value), `-1/3 EV`, then `ISO 400` and the battery at the right. The six groups are spread with equal gaps from margin to margin.
 - In Tv and M the cursor cell holds the shutter; in P there is no cursor cell and both values are plain white.
@@ -107,7 +107,7 @@ Indices used in the mocks: 0, 1, 2, 8, 47, 66 (checked by the renderer on every 
 
 ### 6.2 Viewfinder info screen (SF1, S1-01). `v3/viewfinder.png`, `-tv.png`, `-p.png`
 - Header: recipe + developing note.
-- Hero cursor plate x 0-456, y 64-296: the mode in words (S onplate2: "Aperture priority", "Shutter priority") centred at y 108; value at L, centred, baseline 236. Av: `f5.6`. Tv and M: `1/125`.
+- Hero cursor plate x 24-456, y 64-296 (centre x 240): the mode in words (S onplate2: "Aperture priority", "Shutter priority") centred at y 108; value at L, centred, baseline 236. Av: `f5.6`. Tv and M: `1/125`.
 - Right column at x = 480, two rows across the hero's height: the other exposure value (144), `ISO 400` (256). All M, white. ISO never moves between modes.
 - Exposure: `-1/3 EV` at baseline 344; scale at y = 376.
 - Footer: Down triangle + `Recipes` on the left (OUR-KEY = Down, D5); `Drive Single` and the battery on the right.

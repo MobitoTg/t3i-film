@@ -197,3 +197,9 @@ Faults taken: the solid grey darkroom track is 1.4:1 against its white fill (rev
 
 ## Final (stills/final = r14 + the r13 darkroom track), copied to docs/design/v3/
 Stopped after r14: rounds 06-14 hold at medians of 6-8 per cell with no trend. Fixes that cleared a named fault (meter, counts, unit tone, tab width) moved the fault list but not the scores, and the critics reverse each other on the same element (SET removed vs dimmed, red cursor on the invalid row, mode as a value vs words, full-bleed vs inset plate). The remaining faults are open questions for mbito, not craft (see design-system.md and the report).
+
+## Final 2 (stills/final2, copied to docs/design/v3/): mbito's decisions, no critic round
+- Top bar (shoot, viewfinder) says just "Developing"; the count stays in the darkroom (R1).
+- The viewfinder hero plate is inset to the text margin (x 24-456).
+- The shoot chip is 48 px tall, ends 8 px above the bottom edge, and the values row baseline is 455 so the chip text is centred.
+- Rule 4 rewritten: value plates sit inside the margin; black bands and list rows run to the edge.
