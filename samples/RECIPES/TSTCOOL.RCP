@@ -1,0 +1,4 @@
+; TEST SAMPLE for the M3 emulator and on-body checks. Not a real film recipe.
+name=TEST cool slide
+base=landscape contrast=2 saturation=2 sharpness=4
+wb=kelvin kelvin=4300 wbs_gm=-1

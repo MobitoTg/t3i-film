@@ -1,0 +1,4 @@
+; TEST SAMPLE for the M3 emulator and on-body checks. Not a real film recipe.
+name=TEST warm negative
+base=portrait contrast=-1 saturation=1 tone=1 sharpness=2
+wb=cloudy wbs_ba=2

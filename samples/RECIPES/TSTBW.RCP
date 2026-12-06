@@ -1,0 +1,3 @@
+; TEST SAMPLE for the M3 emulator and on-body checks. Not a real film recipe.
+name=TEST black and white
+base=monochrome contrast=2 sharpness=4
