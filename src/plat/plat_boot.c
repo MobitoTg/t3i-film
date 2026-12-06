@@ -10,6 +10,8 @@
 #include "font_direct.h"
 #include "disp_direct.h"
 #include "plat.h"
+#include "vram_map.h"
+#include "fio_append.h"
 
 /* Raw DryOS file calls (stubs.S). They return a handle, or an error value. */
 extern FILE *_FIO_OpenFile(const char *name, unsigned mode);
@@ -18,7 +20,8 @@ extern int _FIO_WriteFile(FILE *f, const void *buf, size_t len);
 extern int _FIO_CreateDirectory(const char *name);
 extern struct fio_dirent *_FIO_FindFirstEx(const char *dirname, struct fio_file *file);
 /* FIO_CloseFile and FIO_SeekSkipFile are declared by fio-ml.h. */
-/* Canon returns error values with bit 0 set (-1 and friends); valid handles are even. */
+/* Directory entries: error values have bit 0 set. File handles: only NULL and -1 mean failure
+ * (fio_handle_ok); treating odd handles as errors made us create LOG.TXT again on every boot. */
 #define FIO_BAD(p) (((uintptr_t)(p)) & 1)
 
 extern void plat_gui_hook_install(void);   /* plat_gui.c */
@@ -54,13 +57,13 @@ void plat_led(int on)
 int plat_file_exists(const char *path)
 {
     FILE *h = _FIO_OpenFile(path, O_RDONLY);
-    if (FIO_BAD(h))
+    if (!fio_handle_ok(h))
         return 0;
     FIO_CloseFile(h);
     return 1;
 }
 
-static int dir_exists(const char *path)
+static int path_exists(const char *path)
 {
     struct fio_file info;
     struct fio_dirent *d = _FIO_FindFirstEx(path, &info);
@@ -72,24 +75,21 @@ static int dir_exists(const char *path)
 
 int plat_mkdir(const char *path)
 {
-    if (dir_exists(path))
+    if (path_exists(path))
         return 0;
     return _FIO_CreateDirectory(path) == 0 ? 0 : -1;
 }
 
+static void *op_open_rw(const char *p) { return _FIO_OpenFile(p, O_RDWR | O_SYNC); }
+static void op_seek_end(void *h) { FIO_SeekSkipFile(h, 0, SEEK_END); }
+static int op_write(void *h, const void *b, unsigned n) { return _FIO_WriteFile(h, b, n); }
+static void op_close(void *h) { FIO_CloseFile(h); }
+
 int plat_log_append(const char *path, const char *line)
 {
-    size_t n = strlen(line);
-    FILE *h = _FIO_OpenFile(path, O_RDWR | O_SYNC);
-    if (!FIO_BAD(h))
-        FIO_SeekSkipFile(h, 0, SEEK_END);
-    else
-        h = _FIO_CreateFile(path);
-    if (FIO_BAD(h))
-        return -1;
-    int ok = _FIO_WriteFile(h, line, n) == (int)n && _FIO_WriteFile(h, "\n", 1) == 1;
-    FIO_CloseFile(h);
-    return ok ? 0 : -1;
+    static const struct fio_ops ops = { op_open_rw, (void *(*)(const char *))_FIO_CreateFile,
+                                        path_exists, op_seek_end, op_write, op_close };
+    return fio_append_line(&ops, path, line);
 }
 
 int plat_screen_ready(void)
@@ -97,21 +97,20 @@ int plat_screen_ready(void)
     return bmp_vram_info[1].vram2 != NULL;
 }
 
-/* Used by font_draw (vendor/ml/src/font_direct.c). Coordinates are in the
- * 960x540 buffer, which starts BMP_W_MINUS/BMP_H_MINUS before the visible area. */
+/* Used by font_draw (vendor/ml/src/font_direct.c). Coordinates are visible-window pixels
+ * (see vram_map.h: vram2 already points at the visible origin). */
 static uint8_t *text_buf;   /* set while plat_text_to runs: font_draw then writes there instead of VRAM */
 
 void disp_set_pixel(uint32_t x, uint32_t y, uint32_t color)
 {
     if (text_buf) {
-        int bx = (int)x + BMP_W_MINUS, by = (int)y + BMP_H_MINUS;
-        if (bx >= 0 && bx < PLAT_SCREEN_W && by >= 0 && by < PLAT_SCREEN_H)
-            text_buf[bx + by * PLAT_SCREEN_W] = color;
+        if (x < PLAT_SCREEN_W && y < PLAT_SCREEN_H)
+            text_buf[x + y * PLAT_SCREEN_W] = color;
         return;
     }
     uint8_t *bmp = bmp_vram_info[1].vram2;
-    if (bmp && x < BMPPITCH && y < 540)
-        bmp[x + y * BMPPITCH] = color;
+    if (bmp && x < PLAT_VIS_W && y < PLAT_VIS_H)
+        bmp[plat_vram_index(x, y)] = color;
 }
 
 void plat_text(int x, int y, int color, int scale, const char *text)
@@ -122,7 +121,7 @@ void plat_text(int x, int y, int color, int scale, const char *text)
     int w = strlen(text) * FONTW * scale, h = FONTH * scale;
     if (x + w > 720 || y + h > 480)
         return;
-    font_draw(x - BMP_W_MINUS, y - BMP_H_MINUS, color, scale, (char *)text);
+    font_draw(x, y, color, scale, (char *)text);
 }
 
 void plat_text_to(unsigned char *buf, int x, int y, int color, int scale, const char *text)
@@ -131,7 +130,7 @@ void plat_text_to(unsigned char *buf, int x, int y, int color, int scale, const 
     if (!buf || x < 0 || y < 0 || x + w > PLAT_SCREEN_W || y + h > PLAT_SCREEN_H)
         return;
     text_buf = buf;
-    font_draw(x - BMP_W_MINUS, y - BMP_H_MINUS, color, scale, (char *)text);
+    font_draw(x, y, color, scale, (char *)text);
     text_buf = NULL;
 }
 
@@ -142,44 +141,11 @@ void *plat_alloc(unsigned size)
     return (p == NULL || ((uintptr_t)p & 3)) ? NULL : p;
 }
 
-/* Clip a rectangle to the visible window. Returns 0 if nothing is left. */
-static int clip(int *x, int *y, int *w, int *h, int *sx, int *sy)
-{
-    *sx = *sy = 0;
-    if (*x < 0) { *sx = -*x; *w += *x; *x = 0; }
-    if (*y < 0) { *sy = -*y; *h += *y; *y = 0; }
-    if (*x + *w > PLAT_SCREEN_W) *w = PLAT_SCREEN_W - *x;
-    if (*y + *h > PLAT_SCREEN_H) *h = PLAT_SCREEN_H - *y;
-    return *w > 0 && *h > 0;
-}
-
-/* Visible (x,y) -> pointer into Canon's 960-wide VRAM. */
-static uint8_t *vram_at(int x, int y)
-{
-    uint8_t *bmp = bmp_vram_info[1].vram2;
-    return bmp ? bmp + (x - BMP_W_MINUS) + (y - BMP_H_MINUS) * BMPPITCH : NULL;
-}
-
-/* One routine for the three copies. buf_stride is the row length of the packed or full buffer;
- * (buf_x0, buf_y0) is where the rectangle starts inside it, before clipping. */
 static void bmp_copy(int to_vram, unsigned char *buf, int buf_stride, int buf_x0, int buf_y0,
                      int x, int y, int w, int h, int skip_zero)
 {
-    int sx, sy;
-    if (!clip(&x, &y, &w, &h, &sx, &sy) || !vram_at(0, 0))
-        return;
-    for (int r = 0; r < h; r++) {
-        uint8_t *v = vram_at(x, y + r);
-        unsigned char *b = buf + (buf_y0 + sy + r) * buf_stride + buf_x0 + sx;
-        for (int c = 0; c < w; c++) {
-            if (to_vram) {
-                if (!skip_zero || b[c])
-                    v[c] = b[c];
-            } else {
-                b[c] = v[c];
-            }
-        }
-    }
+    plat_vram_copy(bmp_vram_info[1].vram2, to_vram, buf, buf_stride, buf_x0, buf_y0,
+                   x, y, w, h, skip_zero);
 }
 
 void plat_bmp_blit(const unsigned char *src, int x, int y, int w, int h, int skip_zero)
