@@ -6,11 +6,12 @@
 #define VERSION "testhash"
 #include "../../src/app/main.c"
 #include "../../src/app/ui.c"
+#include "../../src/app/palette.c"
 #include "fake_plat.h"
 
 static void reset(void)
 {
-    has_boot = screen_up = 1; has_safe = 0;
+    has_boot = screen_up = 1; has_safe = 0; PAL_RESET();
     ticks = mkdirs = texts = logs = logs_gui = led_on_count = led_state = props_started = 0;
     gui_state = gui_mode = 0; display_on = 1; on_sleep = 0; prop_delivered = 1;
     last_log[0] = last_text[0] = 0;

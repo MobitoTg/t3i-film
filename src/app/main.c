@@ -10,6 +10,7 @@
 #include "main.h"
 #include "plat.h"
 #include "ui.h"
+#include "palette.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -87,6 +88,7 @@ int tf_run(int frames)
         }
         last_key = key;
 
+        tf_pal_tick(gs, gm, on, tf_ui_is_open());
         tf_ui_tick(gs, gm, on);
         if (draw && !tf_ui_is_open() && (!shown || since >= 5)) {
             tf_ui_overlay("t3i-film " VERSION);

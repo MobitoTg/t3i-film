@@ -9,6 +9,7 @@
 #include "ui.h"
 #include "plat.h"
 #include "font.h"
+#include "palette.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -28,9 +29,17 @@
 static const char *const row_text[N_ROWS] = { "First row", "Second row", "Third row" };
 
 /* Text colours (Canon palette indices). Anti-aliased greys only where the background is known (black). */
-static const struct tf_ramp ramp_on_black = TF_RAMP_WHITE_ON_BLACK;
-static const struct tf_ramp ramp_white = TF_RAMP_SOLID(PLAT_COLOR_WHITE);   /* 1-bit, over Canon's screens */
-static const struct tf_ramp ramp_black = TF_RAMP_SOLID(PLAT_COLOR_BLACK);   /* 1-bit, on the highlight */
+static const struct tf_ramp ramp_white = TF_RAMP_SOLID(PLAT_COLOR_WHITE);   /* 1-bit overlay over Canon's screens: Canon's own white */
+static struct tf_ramp ramp_on_black, ramp_black;   /* menu: our palette entries when verified (palette.c), else Canon's */
+static int col_black, col_cyan;
+
+static void pick_colors(void)
+{
+    col_black = tf_pal_black();
+    col_cyan = tf_pal_cyan();
+    ramp_on_black = (struct tf_ramp){ { 0, (unsigned char)tf_pal_grey1(), (unsigned char)tf_pal_grey2(), (unsigned char)tf_pal_white() } };
+    ramp_black = (struct tf_ramp){ { 0, 0, (unsigned char)col_black, (unsigned char)col_black } };
+}
 
 static unsigned char *fb;      /* 720x480, 0 = not drawn */
 static unsigned char *under;   /* Canon's whole screen as it was when we opened */
@@ -178,7 +187,7 @@ static void draw_rows(void)
 {
     for (int i = 0; i < N_ROWS; i++) {
         int y = ROW_Y0 + i * ROW_STEP, on = i == sel;
-        fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
+        fb_rect(ROW_X, y, ROW_W, ROW_H, on ? col_cyan : col_black);
         fb_text(ROW_X + 16, y + (ROW_H - tf_font_body.height) / 2, &tf_font_body,
                 on ? &ramp_black : &ramp_on_black, row_text[i]);
     }
@@ -187,7 +196,8 @@ static void draw_rows(void)
 
 static void draw_screen(void)
 {
-    fb_rect(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H, PLAT_COLOR_BLACK);
+    pick_colors();
+    fb_rect(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H, col_black);
     fb_text(ROW_X, 24, &tf_font_title, &ramp_on_black, "t3i-film");
     fb_text(ROW_X, 70, &tf_font_small, &ramp_on_black, VERSION);
     draw_rows();

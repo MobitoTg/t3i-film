@@ -524,6 +524,7 @@ Size scale for this project. Firmware work on real hardware is slower than app w
   - **Grey ramp:** indices 38-79, 42 steps from near-black to near-white (`COLOR_GRAY(pct) = 38 + pct*41/100`).
   - **Do not use:** indices 20-37. They render as magenta or unknown on this generation.
 
+  Palette spike (M2 slice 5, `plat_palette.c`, `palette.c`): we poke five entries at indices 0xF0-0xF4 (black, two greys, white, cyan) into both display banks with `_EngDrvOut(LCD_Palette[3*i], v)` and `LCD_Palette[3*i+0x300]`, as ML's `alter_bitmap_palette_entry` (src/tweaks.c) does, refusing while `MEM(0xC0400008) & 2` is clear (display off). Values are read back with `shamem_read`. They are written once when the display is on and re-checked every tick while our menu is open and once a second otherwise; each change by Canon is logged (`palette reset by canon`) and counted per kind of Canon screen. The menu uses them only when verified, else Canon's indices. Canon's table (QEMU ROM) already has index 2 as Y 0 with no chroma, so our black is the same value.
   So the guaranteed palette is **about 14 hues plus a 42-step grey ramp**, with fully saturated "UI primary" colors. Plan for a mostly monochrome design with one or two accents from that set.
 - **Custom colors (M2 spike, not guaranteed):**
   - The hardware has 256 entries in YUV with a 2-bit opacity: opaque, semi-transparent, or transparent.

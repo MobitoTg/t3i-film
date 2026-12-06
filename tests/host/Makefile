@@ -12,7 +12,8 @@ run: $(TESTS)
 	for s in $(wildcard test_*.sh); do echo "$$s:"; bash ./$$s; done; \
 	echo "host tests: $(words $(TESTS)) programs + $(words $(wildcard test_*.sh)) scripts passed"
 
-$(BUILD)/%: %.c t3i_test.h
+# Prerequisites include the code under test: a stale binary once hid a changed ui.c.
+$(BUILD)/%: %.c t3i_test.h fake_plat.h $(wildcard ../../src/app/*.c ../../src/app/*.h ../../src/plat/*.h)
 	@mkdir -p $(BUILD)
 	$(HOST_CC) $(CFLAGS) -o $@ $<
 

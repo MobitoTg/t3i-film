@@ -70,5 +70,10 @@ NSTUB(0xFF1F5A54,  msg_queue_receive)
 /** Memory (plat_alloc: the off-screen buffer) **/
 NSTUB(0xFF0723F0, _AllocateMemory)                          // "[MEM] NG AllocateMemory"
 
+/** Palette (plat_palette.c): ML tweaks.c alter_bitmap_palette_entry / screenshot.c **/
+NSTUB(   0x1C36C,  LCD_Palette)                             // in InitializeBitmapDisplayDevice, right after 0xc0f14800
+NSTUB(0xFF1E195C, _EngDrvOut)
+NSTUB(0xFF1E184C,  shamem_read)                             // AJ_0x8FB0_engio_struct_n_R0_manipulation_to_get_ptr
+
 /** Misc **/
 NSTUB(0xFF1F94BC,  vsnprintf)
