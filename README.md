@@ -46,6 +46,8 @@ Everything below runs on the T440p as a normal user. You need `arm-none-eabi-gcc
 ```
 make                # build/AUTOEXEC.BIN for the camera, then the flash-write guard
 make qemu-build     # build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (emulator only, hangs a real camera)
+make sd-image       # build/sd.img: emulator card (MBR + FAT32, bootable strings, qemu AUTOEXEC.BIN, empty DCIM)
+make sd-image-safe  # build/sd-safe.img: same, plus T3IFILM/SAFE
 make clean
 ```
 Warnings are errors. Every build runs `tools/lint-forbidden-stubs.sh` over `stubs.S`, every object, both ELFs and `AUTOEXEC.BIN`. The build fails if anything refers to a flash or ROM erase, program or write, the bootflag or boot disk, a firmware update, or a Canon eventproc called by name (`call`). The photo flash is not affected.
@@ -67,6 +69,7 @@ tools/qemu/run.sh --help
 The emulator cannot boot the camera until we have a ROM dump from the sacrificial body. We never download Canon ROMs. Once the dump exists:
 1. Put it outside the repo as `~/t3i-roms/600D/ROM0.BIN` and `~/t3i-roms/600D/ROM1.BIN`. `run.sh` refuses a ROM dir inside the repo, and `.gitignore` blocks `ROM*.BIN`.
 2. Run `tools/qemu/run.sh` to boot Canon's firmware. Connect a VNC viewer to `127.0.0.1:5900`, or pass `--display none`.
-3. Run `tools/qemu/run.sh --boot --sd <card image>` to load `AUTOEXEC.BIN` from a card image. The script that builds that image comes in M1.
+3. Run `make sd-image`, then `tools/qemu/run.sh --boot --sd build/sd.img --display none --timeout 40` to boot Canon's firmware and load `AUTOEXEC.BIN` from the card image. Afterwards read the card with `python3 tools/fatimg.py ls|get build/sd.img /T3IFILM/LOG.TXT` (no root, no mtools). `tools/make-sd-image.sh` takes `--autoexec FILE`, `--safe`, `--size-mib N` and an output path.
+4. `run.sh --screendump build/shot.png` saves the emulated screen, and `--mon "pmemsave 0x2007100 518400 vram.bin"` dumps the bitmap VRAM to `build/qemu-run/`. The emulated LCD does not show our bitmap layer yet, so use the VRAM dump to see what we drew.
 
 `run.sh` only accepts image files. It refuses block devices and anything under `/dev`, `/run/media`, `/media` or `/mnt`, so a real SD card is never touched.

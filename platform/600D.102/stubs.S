@@ -42,5 +42,18 @@ NSTUB(    0x1A2C,  current_task)
 NSTUB(0xFF0714C4,  msleep)                                  // called from EV_GETDONE_CACHE param 0x64
 NSTUB(0xFF071578,  task_create)
 
+/** Card files (plat_file_*, plat_log_append) **/
+NSTUB(0xFF1E66B4,  FIO_CloseFile)
+NSTUB(0xFF1E6514,  FIO_SeekSkipFile)
+NSTUB(0xFF1E6604, _FIO_WriteFile)
+NSTUB(0xFF1E6EF0, _FIO_CreateDirectory)
+NSTUB(0xFF1E6310, _FIO_CreateFile)
+NSTUB(0xFF1E6254, _FIO_OpenFile)
+NSTUB(0xFF1E74B0, _FIO_FindFirstEx)
+NSTUB(0xFF1E7684,  FIO_FindClose)
+
+/** Screen **/
+NSTUB(   0x1DB6C,  bmp_vram_info)
+
 /** Misc **/
 NSTUB(0xFF1F94BC,  vsnprintf)

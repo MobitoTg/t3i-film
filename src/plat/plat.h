@@ -22,6 +22,29 @@ void plat_task(const char *name, int prio, int stack_size, void (*fn)(void *), v
 /* Card-access LED on (1) or off (0). */
 void plat_led(int on);
 
+/* --- Card files. Paths look like "B:/T3IFILM/LOG.TXT" (B: is the SD card). --- */
+
+/* 1 if the file can be opened for reading, else 0. Needs a mounted card, and must not
+ * be called from Canon's init_task (the card is not up yet): call it from our own task. */
+int plat_file_exists(const char *path);
+
+/* Make sure a directory exists. 0 if it is there afterwards, -1 if creating it failed.
+ * (Canon's mkdir does not check: calling it on an existing directory adds a duplicate entry.) */
+int plat_mkdir(const char *path);
+
+/* Append one line (plus newline) to a file, creating it if needed. 0 on success. */
+int plat_log_append(const char *path, const char *line);
+
+/* --- Screen. Coordinates are in the visible 720x480 area. --- */
+#define PLAT_COLOR_WHITE 1
+#define PLAT_COLOR_BLACK 2
+
+/* 1 once Canon's bitmap VRAM exists. */
+int plat_screen_ready(void);
+
+/* Draw text with the built-in 8x8 font, enlarged by an integer scale. */
+void plat_text(int x, int y, int color, int scale, const char *text);
+
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);
 

@@ -2,6 +2,7 @@
 #
 #   make              build/AUTOEXEC.BIN (camera build) + forbidden-stub lint
 #   make qemu-build   build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (hangs real cameras!)
+#   make sd-image     build/sd.img (emulator card with the qemu build); sd-image-safe adds T3IFILM/SAFE
 #   make test         host unit tests + lint self-test + lint on the camera build
 #   make qemu-image   build the qemu-eos Docker image (slow, once)
 #   make clean
@@ -53,7 +54,7 @@ VENDOR_CFLAGS := -Wno-error=unused-but-set-variable
 
 # --- payload ("magiclantern" in ML terms): relocated to RESTARTSTART, runs inside DryOS ---
 # entry.o must be first so copy_and_restart is the first code.
-PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o main.o)
+PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o font_direct.o plat_boot.o main.o)
 # --- loader (autoexec.bin at AUTOEXEC_BASE): checks fw signature, copies payload ---
 # footer.o must be last so xor_chk finds the footer at the end.
 LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cache.o)
@@ -61,7 +62,7 @@ LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cach
 LINT_INPUTS = $(PLATFORM_DIR)/stubs.S $(PAYLOAD_OBJS) $(LOADER_OBJS) $(BUILD)/footer.o \
               $(BUILD)/magiclantern $(BUILD)/autoexec $(BUILD)/AUTOEXEC.BIN
 
-.PHONY: all lint qemu-build test test-host test-lint qemu-image qemu-help clean
+.PHONY: all lint qemu-build sd-image sd-image-safe test test-host test-lint qemu-image qemu-help clean
 .DELETE_ON_ERROR:
 
 all: $(BUILD)/lint.ok
@@ -120,6 +121,12 @@ lint:
 
 qemu-build:
 	$(MAKE) BUILD=build/qemu CONFIG_QEMU=y
+
+sd-image: qemu-build
+	tools/make-sd-image.sh build/sd.img
+
+sd-image-safe: qemu-build
+	tools/make-sd-image.sh --safe build/sd-safe.img
 
 # --- tests ---
 test: test-host test-lint all
