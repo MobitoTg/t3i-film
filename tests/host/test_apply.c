@@ -95,7 +95,7 @@ static void camera(void)
     set_int(PLAT_PROP_PICTURE_STYLE, 0x83);                  /* the user shoots Landscape */
     set_int(PLAT_PROP_WB_MODE_LV, 2); set_int(PLAT_PROP_WB_MODE_PH, 2);
     set_int(PLAT_PROP_WB_KELVIN_LV, 5600); set_int(PLAT_PROP_WB_KELVIN_PH, 5200);
-    set_int(PLAT_PROP_WBS_BA, 1); set_int(PLAT_PROP_WBS_GM, (int)0xFFFFFFFD);   /* -3, as ML writes it */
+    set_int(PLAT_PROP_WBS_BA, 1); set_int(PLAT_PROP_WBS_GM, 0xFD);   /* -3 as Canon reports it: low byte, rest zero */
 }
 
 static void card(void)
@@ -168,7 +168,7 @@ static void apply_changes_exactly_the_recipe_fields(void)
     CHECK_EQ(get_word(PLAT_PROP_PICTURE_STYLE, 0), 0x82);
     CHECK_EQ(get_word(PLAT_PROP_WB_MODE_PH, 0), 9); CHECK_EQ(get_word(PLAT_PROP_WB_MODE_LV, 0), 9);
     CHECK_EQ(get_word(PLAT_PROP_WB_KELVIN_PH, 0), 3800); CHECK_EQ(get_word(PLAT_PROP_WB_KELVIN_LV, 0), 3800);
-    CHECK_EQ(get_word(PLAT_PROP_WBS_BA, 0), 4); CHECK_EQ(get_word(PLAT_PROP_WBS_GM, 0), -2);
+    CHECK_EQ(get_word(PLAT_PROP_WBS_BA, 0), 4); CHECK_EQ(get_word(PLAT_PROP_WBS_GM, 0), 0xFE);   /* -2 in Canon's form */
     /* nothing else moved */
     struct tf_snap after = snap();
     for (unsigned i = 0; i < before.n; i++) {
@@ -219,7 +219,7 @@ static void switching_recipes_leaves_nothing_of_the_first(void)
     CHECK_EQ(get_word(PLAT_PROP_WB_MODE_PH, 0), 2);                        /* back to the user's own WB */
     CHECK_EQ(get_word(PLAT_PROP_WB_KELVIN_PH, 0), 5200);
     CHECK_EQ(get_word(PLAT_PROP_WBS_BA, 0), 1);
-    CHECK_EQ(get_word(PLAT_PROP_WBS_GM, 0), (int)0xFFFFFFFD);
+    CHECK_EQ(get_word(PLAT_PROP_WBS_GM, 0), 0xFD);
     unsigned mono = PLAT_PROP_PICSET_STD + 5;
     CHECK_EQ(get_word(mono, 0), 2); CHECK_EQ(get_word(mono, 1), 5);
     CHECK_EQ(get_word(mono, 2), 1 - 5);                                    /* saturation/tone slots of Monochrome untouched */

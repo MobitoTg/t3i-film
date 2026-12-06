@@ -74,13 +74,11 @@ int pg_check_value(const struct pg_entry *e, const void *buf, unsigned len)
     case PG_KELVIN:
         return pg_in(pg_word(b, 0), 2500, 10000) ? PLAT_PS_OK : PLAT_PS_RANGE;
     case PG_WBS: {
-        /* Canon keeps a signed byte in a 4-byte value; ML writes it sign-extended. Accept that and the
-         * zero-extended form (a value Canon itself delivered), nothing else. */
+        /* Canon keeps the signed byte in the LOW byte and zeroes the rest (body log: -1 reads back as
+         * 0x000000FF). A sign-extended 0xFFFFFFFF is accepted by Canon but never reads back equal, so it is
+         * refused here: the only form we write is the form Canon reports. */
         unsigned v = (unsigned)pg_word(b, 0);
-        int s = (signed char)(v & 0xFF);
-        if (!pg_in(s, -9, 9))
-            return PLAT_PS_RANGE;
-        return v == (unsigned)s || v == (v & 0xFF) ? PLAT_PS_OK : PLAT_PS_RANGE;
+        return v <= 0xFF && pg_in((signed char)v, -9, 9) ? PLAT_PS_OK : PLAT_PS_RANGE;
     }
     }
     return PLAT_PS_NOT_ALLOWED;

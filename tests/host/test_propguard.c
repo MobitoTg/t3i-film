@@ -154,7 +154,6 @@ static void range_edges(void)
 {
     reset();
     struct { unsigned id; int lo, hi; } r[] = {
-        { PLAT_PROP_WBS_BA, -9, 9 }, { PLAT_PROP_WBS_GM, -9, 9 },
         { PLAT_PROP_WB_KELVIN_PH, 2500, 10000 }, { PLAT_PROP_WB_KELVIN_LV, 2500, 10000 },
     };
     for (unsigned k = 0; k < sizeof r / sizeof r[0]; k++) {
@@ -166,11 +165,20 @@ static void range_edges(void)
     CHECK_EQ(set_int(PLAT_PROP_WB_KELVIN_PH, 0), PLAT_PS_RANGE);
     CHECK_EQ(set_int(PLAT_PROP_WB_KELVIN_PH, -5200), PLAT_PS_RANGE);
     CHECK_EQ(set_int(PLAT_PROP_WB_KELVIN_PH, 0x7FFFFFFF), PLAT_PS_RANGE);
-    CHECK_EQ(set_int(PLAT_PROP_WBS_BA, 0x100), PLAT_PS_RANGE);           /* low byte is 0 but the word is not a signed byte */
-    CHECK_EQ(set_int(PLAT_PROP_WBS_BA, 0x1F7), PLAT_PS_RANGE);
-    CHECK_EQ(set_int(PLAT_PROP_WBS_BA, -1), PLAT_PS_OK);                 /* sign-extended, as ML writes it */
-    CHECK_EQ(set_int(PLAT_PROP_WBS_BA, 0xF7), PLAT_PS_OK);               /* zero-extended -9, as Canon may deliver it */
-    CHECK_EQ(set_int(PLAT_PROP_WBS_BA, 0xF6), PLAT_PS_RANGE);            /* -10 */
+    /* Canon's form is the signed byte in the low byte, upper bytes 0 (body log: -1 is 0x000000FF) */
+    for (int v = -9; v <= 9; v++) {
+        CHECK_EQ(set_int(PLAT_PROP_WBS_GM, v & 0xFF), PLAT_PS_OK);
+        CHECK_EQ(get_int(PLAT_PROP_WBS_GM), v & 0xFF);
+        CHECK_EQ(set_int(PLAT_PROP_WBS_BA, v & 0xFF), PLAT_PS_OK);
+    }
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, -1), PLAT_PS_RANGE);              /* sign-extended: never reads back equal */
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, -9), PLAT_PS_RANGE);
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, 0xF6), PLAT_PS_RANGE);            /* -10 */
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, 10), PLAT_PS_RANGE);
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, 0x100), PLAT_PS_RANGE);
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, 0x1F7), PLAT_PS_RANGE);
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, 0xFF0), PLAT_PS_RANGE);
+    CHECK_EQ(set_int(PLAT_PROP_WBS_GM, (int)0x80000000), PLAT_PS_RANGE);
     int modes_ok[] = { 0, 1, 2, 3, 4, 5, 6, 8, 9 };
     for (int v = -2; v < 12; v++) {
         int ok = 0;

@@ -166,8 +166,8 @@ static void patch(struct tf_snap *d, const struct tf_recipe *r)
             set_word(val(d, PLAT_PROP_WB_KELVIN_PH), 0, r->kelvin);
         }
     }
-    if (r->set & TF_R_WBS_BA) set_word(val(d, PLAT_PROP_WBS_BA), 0, r->wbs_ba);
-    if (r->set & TF_R_WBS_GM) set_word(val(d, PLAT_PROP_WBS_GM), 0, r->wbs_gm);
+    if (r->set & TF_R_WBS_BA) set_word(val(d, PLAT_PROP_WBS_BA), 0, r->wbs_ba & 0xFF);
+    if (r->set & TF_R_WBS_GM) set_word(val(d, PLAT_PROP_WBS_GM), 0, r->wbs_gm & 0xFF);
     if (r->set & (TF_R_ALO | TF_R_HTP | TF_R_MONO_FILTER | TF_R_MONO_TONING))
         rlog("rcp skipped (encoding not verified for the 600D): alo htp mono_filter mono_toning", 0);
 }
