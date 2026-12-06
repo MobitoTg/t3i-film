@@ -8,6 +8,7 @@
 #include "t3i_test.h"
 #include "../../src/codec/jpegc.c"
 #include "../../src/codec/grain.c"
+#include "../../src/codec/halation.c"
 
 /* Huffman tables as in Canon's files (Annex K standard): DC0, DC1, AC0, AC1 */
 static const struct { uint8_t tc, bits[16], val[162]; } TAB[4] = {
@@ -153,6 +154,58 @@ static void test_grain_deterministic(void)
     CHECK(b.n != a.n || memcmp(a.b, b.b, a.n));          /* other seed, other grain */
 }
 
+static void extreme_dc_cb(void *c, const jc_info *in, int mx, int my, int16_t blk[][64])
+{
+    (void)c; (void)in; for (int b = 0; b < 4; b++) blk[b][0] = (int16_t)(((mx + my + b) & 1) ? 2047 : -2047);
+}
+
+/* DC pushed to the extremes (consecutive differences beyond 11 bits) must still produce a valid stream. */
+static void test_dc_saturation(void)
+{
+    static mem_t img, out; jc_info info;
+    header(&img, 64, 16, 0); jc_parse(&info, img.b, img.n);
+    jc_enc e; jc_enc_init(&e, &info, mem_sink, &img);
+    for (int m = 0; m < info.mcus_x * info.mcus_y; m++) { int16_t t[10][64]; for (int k = 0; k < 4; k++) rand_block(t[k]); jc_enc_mcu(&e, t); }
+    jc_enc_finish(&e); img.b[img.n++] = 0xFF; img.b[img.n++] = 0xD9;
+    out.n = 0; CHECK_EQ(jc_process(img.b, img.n, extreme_dc_cb, NULL, mem_sink, &out, NULL), 0);
+    out.n = 0; CHECK_EQ(jc_process(img.b, img.n, NULL, NULL, mem_sink, &out, NULL), 0);
+}
+
+static void test_halation(void)
+{
+    static mem_t img, a, b, c; static uint16_t pa[64], pb[64]; static uint16_t pa2[64], pb2[64];
+    jc_info info; hal_t h;
+    header(&img, 64, 16, 0); jc_parse(&info, img.b, img.n);
+    CHECK(hal_cells(&info) <= 64);
+    jc_enc e; jc_enc_init(&e, &info, mem_sink, &img);
+    for (int m = 0; m < info.mcus_x * info.mcus_y; m++) {
+        int16_t t[10][64]; memset(t, 0, sizeof t);
+        for (int k = 0; k < 2; k++) t[k][0] = (int16_t)(m < 4 ? 900 : -600);     /* bright half, dark half */
+        jc_enc_mcu(&e, t);
+    }
+    jc_enc_finish(&e); img.b[img.n++] = 0xFF; img.b[img.n++] = 0xD9;
+    CHECK_EQ(hal_init(&h, &info, pa, pb, 1.f, 150.f, 16.f, 3), 0);
+    CHECK_EQ(hal_analyze(&h, img.b, img.n), 0);
+    a.n = 0; CHECK_EQ(jc_process(img.b, img.n, hal_mcu, &h, mem_sink, &a, NULL), 0);
+    CHECK(a.n != img.n || memcmp(a.b, img.b, a.n));                       /* it changed the picture */
+    hal_t h2; hal_init(&h2, &info, pa2, pb2, 1.f, 150.f, 16.f, 3); hal_analyze(&h2, img.b, img.n);
+    b.n = 0; CHECK_EQ(jc_process(img.b, img.n, hal_mcu, &h2, mem_sink, &b, NULL), 0);
+    CHECK(a.n == b.n && !memcmp(a.b, b.b, a.n));                          /* deterministic */
+    /* the changed file must decode with our own decoder and glow never darkens */
+    jc_info i2; CHECK_EQ(jc_parse(&i2, a.b, a.n), 0);
+    jc_dec d; jc_dec_init(&d, &i2, a.b, a.n); int16_t blk[10][64]; int ok = 1;
+    for (int m = 0; m < i2.mcus_x * i2.mcus_y; m++) {
+        if (jc_dec_mcu(&d, blk)) { ok = 0; break; }
+        if (m == 0 && blk[0][0] < 900) ok = 0;            /* glow never darkens */
+        if (m == 7 && blk[0][0] < -601) ok = 0;
+    }
+    CHECK(ok);
+    /* zero strength = identity */
+    hal_init(&h, &info, pa, pb, 0.f, 150.f, 16.f, 3); hal_analyze(&h, img.b, img.n);
+    c.n = 0; CHECK_EQ(jc_process(img.b, img.n, hal_mcu, &h, mem_sink, &c, NULL), 0);
+    CHECK(c.n == img.n && !memcmp(c.b, img.b, c.n));
+}
+
 typedef struct { const uint8_t *ref; size_t pos; int bad; } cmp_t;
 static int cmp_sink(void *c, const uint8_t *d, size_t n) { cmp_t *s = c; if (memcmp(s->ref + s->pos, d, n)) s->bad = 1; s->pos += n; return 0; }
 
@@ -188,6 +241,8 @@ int main(void)
     RUN(test_stuffing_and_restarts);
     RUN(test_errors);
     RUN(test_grain_deterministic);
+    RUN(test_dc_saturation);
+    RUN(test_halation);
     RUN(test_real_files);
     return TEST_RESULT;
 }

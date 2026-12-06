@@ -1,6 +1,7 @@
 /* Host CLI for the coefficient-domain JPEG codec (src/codec).
  *   t3i-jpeg roundtrip FILE...                    decode + re-encode, compare bytes with the input
- *   t3i-jpeg grain IN OUT [--strength S] [--size Z] [--seed N]
+ *   t3i-jpeg grain IN OUT [--strength S] [--size Z] [--seed N]            (S=0: no grain)
+ *     halation first, then grain: add [--halation S] [--hal-threshold T] [--hal-radius PX]
  * Memory and time per file are printed to stderr. Never writes anywhere but OUT. */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include <sys/resource.h>
 #include "../src/codec/jpegc.h"
 #include "../src/codec/grain.h"
+#include "../src/codec/halation.h"
 
 static uint8_t *slurp(const char *path, size_t *n)
 {
@@ -59,14 +61,25 @@ static int cmd_roundtrip(int argc, char **argv)
     return bad != 0;
 }
 
+typedef struct { hal_t *h; grain_t *g; } combo_t;
+static void combo_mcu(void *c, const jc_info *in, int mx, int my, int16_t blk[][64])
+{
+    combo_t *k = c;
+    if (k->h) hal_mcu(k->h, in, mx, my, blk);
+    if (k->g) grain_mcu(k->g, in, mx, my, blk);
+}
+
 static int cmd_grain(int argc, char **argv)
 {
     if (argc < 2) return 2;
-    float strength = 4.f, size = 1.5f; uint32_t seed = 1;
+    float strength = 4.f, size = 1.5f, hs = 0.f, ht = 200.f, hr = 24.f; uint32_t seed = 1;
     for (int i = 2; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--strength")) strength = (float)atof(argv[i + 1]);
         else if (!strcmp(argv[i], "--size")) size = (float)atof(argv[i + 1]);
         else if (!strcmp(argv[i], "--seed")) seed = (uint32_t)strtoul(argv[i + 1], NULL, 0);
+        else if (!strcmp(argv[i], "--halation")) hs = (float)atof(argv[i + 1]);
+        else if (!strcmp(argv[i], "--hal-threshold")) ht = (float)atof(argv[i + 1]);
+        else if (!strcmp(argv[i], "--hal-radius")) hr = (float)atof(argv[i + 1]);
         else return 2;
     }
     size_t n; uint8_t *b = slurp(argv[0], &n);
@@ -76,15 +89,23 @@ static int cmd_grain(int argc, char **argv)
     jc_info info; int rc = jc_parse(&info, b, n);
     if (rc) { fprintf(stderr, "parse failed %d\n", rc); fclose(o); remove(tmp); return 1; }
     grain_t g; grain_init(&g, &info, seed, strength, size);
+    hal_t hal; uint16_t *pa = NULL, *pb = NULL; combo_t cmb = { NULL, strength > 0 ? &g : NULL };
     sink_t s = { b, 0, 0, 0, o };
     double t0 = now();
-    rc = jc_process(b, n, grain_mcu, &g, file_sink, &s, NULL);
+    if (hs > 0) {
+        pa = malloc(hal_cells(&info) * 2); pb = malloc(hal_cells(&info) * 2);
+        if (!pa || !pb || (rc = hal_init(&hal, &info, pa, pb, hs, ht, hr, seed)) || (rc = hal_analyze(&hal, b, n)))
+            { fprintf(stderr, "halation failed rc=%d\n", rc); fclose(o); remove(tmp); return 1; }
+        cmb.h = &hal;
+    }
+    double t1 = now();
+    rc = jc_process(b, n, combo_mcu, &cmb, file_sink, &s, NULL);
     double dt = now() - t0;
     if (fclose(o) || rc) { fprintf(stderr, "failed rc=%d\n", rc); remove(tmp); return 1; }
     if (rename(tmp, argv[1])) { perror("rename"); return 1; }
-    fprintf(stderr, "grain strength=%.1f size=%.1f seed=%u: %.3f s, %zu -> %zu bytes, peak RSS %ld KiB\n",
-            strength, size, seed, dt, n, s.pos, maxrss_kb());
-    free(b); return 0;
+    fprintf(stderr, "grain %.1f/%.1f seed=%u halation %.2f/thr %.0f/r %.0fpx: %.3f s (halation pass 1: %.3f s), %zu -> %zu bytes, peak RSS %ld KiB\n",
+            strength, size, seed, hs, ht, hr, dt, t1 - t0, n, s.pos, maxrss_kb());
+    free(pa); free(pb); free(b); return 0;
 }
 
 int main(int argc, char **argv)

@@ -164,9 +164,9 @@ preview:
 
 # --- JPEG codec host tool (src/codec; no camera build uses it yet) ---
 jpeg-tool: $(BUILD)/host/t3i-jpeg
-$(BUILD)/host/t3i-jpeg: tools/t3i-jpeg.c src/codec/jpegc.c src/codec/jpegc.h src/codec/grain.c src/codec/grain.h
+$(BUILD)/host/t3i-jpeg: tools/t3i-jpeg.c src/codec/jpegc.c src/codec/jpegc.h src/codec/grain.c src/codec/grain.h src/codec/halation.c src/codec/halation.h
 	@mkdir -p $(BUILD)/host
-	$(HOST_CC) -std=gnu99 -O2 -Wall -Wextra -Werror -o $@ tools/t3i-jpeg.c src/codec/jpegc.c src/codec/grain.c -lm
+	$(HOST_CC) -std=gnu99 -O2 -Wall -Wextra -Werror -o $@ tools/t3i-jpeg.c src/codec/jpegc.c src/codec/grain.c src/codec/halation.c -lm
 
 # --- tests ---
 test: test-host test-lint all

@@ -1,4 +1,4 @@
-# M4 slice 1: coefficient-domain JPEG codec, grain, halation design
+# M4 slices 1-2: coefficient-domain JPEG codec, grain, halation
 
 Host-only. Nothing here is linked into the camera build yet (`src/codec/` is not in `PAYLOAD_OBJS`).
 
@@ -8,7 +8,8 @@ Host-only. Nothing here is linked into the camera build yet (`src/codec/` is not
 |---|---|
 | Baseline JPEG parser + Huffman decoder/encoder, one MCU at a time | `src/codec/jpegc.{h,c}` |
 | Luma grain in the coefficient domain | `src/codec/grain.{h,c}` |
-| Host CLI: `t3i-jpeg roundtrip FILE...`, `t3i-jpeg grain IN OUT [--strength S] [--size Z] [--seed N]` | `tools/t3i-jpeg.c`, `make jpeg-tool` -> `build/host/t3i-jpeg` |
+| DC-plane halation (slice 2) | `src/codec/halation.{h,c}` |
+| Host CLI: `t3i-jpeg roundtrip FILE...`, `t3i-jpeg grain IN OUT [--strength S] [--size Z] [--seed N] [--halation S] [--hal-threshold T] [--hal-radius PX]` (halation runs first, then grain; `--strength 0` = halation only) | `tools/t3i-jpeg.c`, `make jpeg-tool` -> `build/host/t3i-jpeg` |
 | Tests | `tests/host/test_jpegc.c` (runs in `make test-host`) |
 
 Rules the codec follows: C99 + `string.h` only, no malloc, no float in the per-MCU path (DIGIC 4 has no FPU), streaming, never writes the header. Everything before the entropy data (EXIF, Canon APP markers, DQT, DHT, SOF, SOS) and everything after it (EOI) is copied byte for byte, so the header length and every EXIF/MakerNote offset stay valid. Rejected on purpose: progressive, arithmetic, 12-bit, multi-scan.
@@ -47,7 +48,7 @@ Codec state is small and constant: `jc_info` 2.8 KB, decoder 9.6 KB, encoder 4.3
 3. The grain table setup uses `float`/`expf` once per image (soft-float, negligible). Easy to precompute if we want zero float.
 4. Not compiled with `arm-none-eabi-gcc` here (not installed on this machine; it lives on the t440). It builds clean with `-std=c99 -pedantic`; the Makefile will need the objects added when M5 uses it.
 
-## Halation: design note (not built) for Ada/Lady
+## Halation: design note (written before slice 2, built as Option A; results below)
 
 Halation is light from bright areas that scatters back through the film base and exposes the emulsion again: a soft, warm (red-orange) glow around bright highlights, radius tens of pixels at 18 MP. Its defining property is that it is large and smooth, which is exactly what survives in the low-frequency part of the DCT.
 
@@ -63,3 +64,29 @@ Halation is light from bright areas that scatters back through the film base and
 **Option C: skip the threshold-and-blur, bake a fixed bloom into the recipe tone curve.** Cheap, but it is not halation (no dependence on the actual highlights), so no.
 
 **Recommendation:** build Option A as the next slice's halation spike on the host first, with a pixel-domain reference render (Python/ImageMagick in a tool, not in the repo's code path) to judge visually and to check sky banding; if A looks right, ship it and keep B for M4b only for effects that need pixels (LUT, split tone). The host data-flow (pass 1 DC collect -> blur -> pass 2 edit) also tells us the real on-camera memory need before M5.
+
+## Slice 2 result: DC-plane halation (host spike)
+
+Built as Option A: pass 1 (`hal_analyze`, decode only) keeps one value per 8x8 luma block, the block mean plus half its AC standard deviation, as a "bright excess" above the threshold; three box blurs (integer, ~gaussian, radius in px); pass 2 (`hal_mcu`) adds red-orange light (RGB 1 : 0.35 : 0.05) to luma, Cb and Cr DC plus the glow's slope into the first horizontal and vertical AC, with a hashed 1-level dither on the DC rounding. Parameters: `strength` (glow levels per level of blurred excess, 1.0 = full), `threshold` (luma 0-254, default 200), `radius` (sigma in px, default 24). Deterministic, integer in the per-MCU path, composable with grain (`--halation S --strength G`). Planes: two uint16 of 648x432 = 1.1 MB total; codec state unchanged.
+
+Two things the spike taught us (both fixed, both worth knowing):
+1. **Decoders clip each of Y, Cb, Cr to 0-255 after the IDCT**, so luma "headroom" above white does not exist. Adding the glow naively turned white sky orange (luma stuck at 255, chroma still shifted). Fix: model the block's mean RGB, add the glow light, clip per channel, convert back and apply only the resulting change.
+2. The DC difference between consecutive blocks must fit 11 bits for the standard tables; large edits crashed the encoder. `jc_enc_mcu` now saturates the DC difference (never touches unedited files) and grain/halation clamp to +-2047.
+
+Reference: `tools/halation-ref.c` (dev only, not shipped, not in any make target): per-pixel luma threshold, the same three-box blur at pixel resolution, same tint, per-channel clip, on the decoded PPM. Run through `djpeg`, compared with the decoded DC output.
+
+| photo (strength 1.0, thr 200, r 24 px) | glow corr. vs ref | mean abs error | file size | time (whole run / pass 1) |
+|---|---|---|---|---|
+| IMG_2660 dark hall, bright screens | 0.984 | 0.20 levels (17% of mean glow) | 5.99 -> 6.00 MB (+0.2%) | 0.26 s / 0.07 s |
+| IMG_2606 chrome rim, smooth gradient body, bright sky | 0.989 | 0.24 (15%) | 4.90 -> 4.91 MB (+0.3%) | 0.22 s / 0.06 s |
+| IMG_2601 white overcast sky, bottle, trees | 0.991 | 0.20 (12%) | 5.95 -> 5.95 MB (+0.1%) | 0.24 s / 0.07 s |
+
+Peak RSS 8-9 MB in the host tool (5 MB of it the input file); codec + planes about 1.2 MB. Halation then grain (strength 3, size 1.5) together: 0.30-0.32 s; output is byte-identical on a rerun with the same seed and passes `djpeg -strict`.
+
+Banding / blockiness: the glow's 8-pixel-boundary step ratio (mean |step| at block borders / inside; 1.0 = none) is 1.8-2.1 for the DC version against 1.1-1.2 for the reference, in units of a fraction of a grey level. By eye, IMG_2606 (smooth gradient on the car body, sky corner) shows no bands or steps next to the reference, and IMG_2660 matches closely. Comparison images (900 px wide, original / DC-plane / pixel reference): `build/codec/cmp_2660.jpg`, `cmp_2606.jpg`, `cmp_2601.jpg`.
+
+**Known defect:** along a hard, high-contrast edge next to a bright area (building roof against white sky in IMG_2601) the blocks that straddle the edge cannot separate the already-clipped white pixels from the darker ones, so the edge shows a faint 8-px sawtooth where the glow is a little too strong or too weak. A chroma fade in edge blocks (`EDGE_K`) trades a warm sawtooth for a cool one; neither removes it. At strength 0.5 it is visible only at 200% zoom; at strength 1.0 it can be seen at 100%. It cannot be fixed inside one block's DC/low AC; it is the resolution limit of this method. Also, edge-block behaviour was only checked with libjpeg's decoder; Canon's playback decoder is untested.
+
+### Verdict
+
+**Good enough to ship as the default halation for soft glow (strength up to about 0.6, radius 16-40 px): it matches the pixel reference at 0.98-0.99 correlation, is nearly free in file size, adds about 0.13 s on host (about 1.5 times the grain-only cost, two decode passes, 1.2 MB), and shows no gradient banding.** It is not good enough for strong, edge-hugging halos: those show the 8-px sawtooth on hard edges and need pixel resolution, so keep full-strength halation as an M4b option rather than blocking M5 on it. Before the camera port: chunked input, a body playback check (Canon's decoder with these streams), and a body timing for the second Huffman pass.

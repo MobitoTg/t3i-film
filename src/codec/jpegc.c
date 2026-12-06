@@ -292,7 +292,9 @@ static int cat(int v) { unsigned a = (unsigned)(v < 0 ? -v : v); int s = 0; whil
 
 static int enc_block(jc_enc *e, const int16_t *blk, int td, int ta, int *pred)
 {
-    int diff = blk[0] - *pred; *pred = blk[0];
+    int diff = blk[0] - *pred;
+    if (diff > 2047) diff = 2047; else if (diff < -2047) diff = -2047;   /* callbacks may push DC far; keep it codable */
+    *pred += diff;
     int s = cat(diff);
     if (s > 11 || !e->dclen[td][s]) return JC_ERR_DATA;
     putbits(e, e->dccode[td][s], e->dclen[td][s]);
