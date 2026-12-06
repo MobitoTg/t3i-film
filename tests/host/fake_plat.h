@@ -1,28 +1,7 @@
 /* Fake plat layer for the app tests: a tiny card, a call log, and a scriptable Canon GUI.
  * Include after main.c. The GUI starts idle with the display on; set on_sleep to change it
  * (it runs at every plat_sleep, i.e. once per 100 ms tick). */
-/* Fake palette: Canon's table (white, cyan set) and the display's current entries. */
-static unsigned pal_canon[256], pal_disp[256];
-static int pal_writes, pal_write_fails, pal_stuck;     /* pal_stuck: writes are accepted but never show */
-unsigned plat_palette_canon(int i) { return pal_canon[i & 255]; }
-unsigned plat_palette_shadow(int i) { return pal_disp[i & 255] ? pal_disp[i & 255] : pal_canon[i & 255]; }
-int plat_palette_write(int i, unsigned v)
-{
-    if (pal_write_fails) return -1;
-    pal_writes++;
-    if (!pal_stuck) pal_disp[i & 255] = v;
-    return 0;
-}
-static __attribute__((unused)) void pal_reset(void)
-{
-    memset(pal_disp, 0, sizeof pal_disp); memset(pal_canon, 0, sizeof pal_canon);
-    pal_canon[1] = 0x03eb0000u;   /* white: opaque, Y 0xeb */
-    pal_canon[51] = 0x035c0000u; pal_canon[65] = 0x03a50000u;   /* Canon's 33% and 66% greys */
-    pal_canon[5] = 0x03a0f0d0u;             /* cyan */
-    pal_writes = pal_write_fails = pal_stuck = 0;
-}
-#define PAL_RESET() do { pal_reset(); pal_started = pal_ok = pal_ticks = pal_was_off = 0; pal_last_on = 1; \
-    memset(pal_resets, 0, sizeof pal_resets); pal_log_budget = 60; npal = 0; } while (0)
+unsigned plat_palette_canon(int i) { (void)i; return 0x03000000u; }   /* read-only diagnostic only */
 static int suppress_on, suppress_calls, unsuppress_calls;
 static int nui, npal;
 static char ui_log[16][96];

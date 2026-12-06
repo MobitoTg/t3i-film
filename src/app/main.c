@@ -88,7 +88,7 @@ int tf_run(int frames)
         }
         last_key = key;
 
-        tf_pal_tick(gs, gm, on, tf_ui_is_open());
+        tf_pal_log_once(on);
         tf_ui_tick(gs, gm, on);
         if (draw && !tf_ui_is_open() && (!shown || since >= 5)) {
             tf_ui_overlay("t3i-film " VERSION);

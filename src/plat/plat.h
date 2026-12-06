@@ -113,19 +113,11 @@ void plat_canon_bmp_suppress(int on);
 /* 1 while suppressed. */
 int plat_canon_bmp_suppressed(void);
 
-/* --- Canon's bitmap palette (M2 slice 5). An entry is opacity<<24 | Y<<16 | U<<8 | V
- * (opacity 3 opaque, 1 semi-transparent, 0 transparent; U and V signed bytes). --- */
+/* --- Canon's bitmap palette: read-only. An entry is opacity<<24 | Y<<16 | U<<8 | V. We never write
+ * it: the slice 5 spike failed on hardware (docs/architecture.md section 9). --- */
 
 /* Canon's own table value for a colour index 0-255. */
 unsigned plat_palette_canon(int idx);
-
-/* What the display was last given for the index (our pokes included); Canon's table value if
- * nothing was ever poked. */
-unsigned plat_palette_shadow(int idx);
-
-/* Poke an entry into both palette banks. 0 on success, -1 if the display clock is off (display
- * blanked): nothing was written. Registers only; Canon rewrites them on its own schedule. */
-int plat_palette_write(int idx, unsigned value);
 
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);
