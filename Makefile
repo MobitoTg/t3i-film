@@ -6,6 +6,7 @@
 #   make qemu-build QEMU_SELFTEST=y      same, plus the M3 emulator proof run: apply every sample recipe, restore, dump to LOG.TXT
 #   make sd-image     build/sd.img (emulator card with the qemu build, with the sample recipes); sd-image-safe adds T3IFILM/SAFE
 #   make test         host unit tests + lint self-test + lint on the camera build
+#   make jpeg-tool    build/host/t3i-jpeg: host CLI for the coefficient-domain JPEG codec (roundtrip, grain)
 #   make qemu-image   build the qemu-eos Docker image (slow, once)
 #   make clean
 #
@@ -76,7 +77,7 @@ LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cach
 LINT_INPUTS = $(PLATFORM_DIR)/stubs.S $(PAYLOAD_OBJS) $(LOADER_OBJS) $(BUILD)/footer.o \
               $(BUILD)/magiclantern $(BUILD)/autoexec $(BUILD)/AUTOEXEC.BIN
 
-.PHONY: fonts preview all lint qemu-build sd-image sd-image-safe test test-host test-lint qemu-image qemu-help clean
+.PHONY: jpeg-tool fonts preview all lint qemu-build sd-image sd-image-safe test test-host test-lint qemu-image qemu-help clean
 .DELETE_ON_ERROR:
 
 all: $(BUILD)/lint.ok
@@ -160,6 +161,12 @@ preview:
 	build/host/menu-preview build/menu-preview.ppm
 	$(PYTHON) -c "from PIL import Image; Image.open('build/menu-preview.ppm').save('build/menu-preview.png')"
 	@echo build/menu-preview.png
+
+# --- JPEG codec host tool (src/codec; no camera build uses it yet) ---
+jpeg-tool: $(BUILD)/host/t3i-jpeg
+$(BUILD)/host/t3i-jpeg: tools/t3i-jpeg.c src/codec/jpegc.c src/codec/jpegc.h src/codec/grain.c src/codec/grain.h
+	@mkdir -p $(BUILD)/host
+	$(HOST_CC) -std=gnu99 -O2 -Wall -Wextra -Werror -o $@ tools/t3i-jpeg.c src/codec/jpegc.c src/codec/grain.c -lm
 
 # --- tests ---
 test: test-host test-lint all
