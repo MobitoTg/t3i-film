@@ -13,7 +13,8 @@
 #define VERSION "dev"
 #endif
 
-#define LOG_EVENT_MAX   64     /* button/UI lines per boot, so LOG.TXT stays bounded */
+#define LOG_EVENT_MAX   160    /* button/UI lines per boot, so LOG.TXT stays bounded */
+#define KEY_LOG_MAX     40     /* of those, key lines (to learn what each button sends) */
 #define REFRESH_TICKS   5      /* Canon repaints now and then: redraw the panel every 500 ms */
 
 /* Full-screen placeholder menu: three dummy rows, one selected. */
@@ -37,12 +38,12 @@ static volatile int restore_ok;    /* closing under Canon's own steam must not p
 static int panel_drawn, since, drawn_sel, suppressed;
 
 /* --- button events: single producer (gui task), single consumer (tf_ui task) --- */
-enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_MENU_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW };
+enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_MENU_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW, EV_KEY };
 struct ev { int kind, gs, gm, on; };
 #define RING 16
 static struct ev ring[RING];
 static volatile unsigned head, tail;
-static int logged;
+static int logged, keys_logged;
 
 static void push(int kind, int gs, int gm, int on)
 {
@@ -61,35 +62,39 @@ static void canon_state(int *gs, int *gm, int *on)
     *on = plat_display_on();
 }
 
+/* While our menu is up it owns every user button: a key it has no use for does nothing, and only
+ * leaving the menu gives the keys back. The 600D numbers its button events from 0 up to the shutter
+ * (half press 0x48 ... full release 0x4B); everything from 0x48 up is the shutter or a system
+ * event (0x61 OLC refresh, power / card-door / slot commands) that Canon must keep seeing. */
+static int is_user_button(int code)
+{
+    return code >= 0 && code < PLAT_BTN_SYSTEM_MIN;
+}
+
+static void close_for_canon(void)
+{
+    ui_open = 0;
+    restore_ok = 0;
+    plat_canon_bmp_suppress(0);     /* Canon is about to draw: let it draw now, not 100 ms from now */
+}
+
 int tf_ui_button(int code)
 {
     int gs, gm, on;
-    if (code == PLAT_BTN_UP || code == PLAT_BTN_UP_R || code == PLAT_BTN_DOWN || code == PLAT_BTN_DOWN_R) {
-        if (!ui_open)
-            return 0;                   /* arrows are Canon's unless our menu is up */
-        canon_state(&gs, &gm, &on);
-        if (!tf_should_draw(gs, gm, on))
-            return 0;                   /* Canon owns the screen; the tick closes us */
-        if (code == PLAT_BTN_UP || code == PLAT_BTN_DOWN) {
-            int d = code == PLAT_BTN_UP ? -1 : 1, n = sel + d;
-            if (n >= 0 && n < N_ROWS)
-                sel = n;
-            push(EV_ARROW, sel, d, 0);
+
+    if (ui_open && !is_user_button(code)) {
+        if (code == PLAT_BTN_FULLSHUTTER) {   /* Canon's review is about to show: give the screen back */
+            close_for_canon();
+            canon_state(&gs, &gm, &on);
+            push(EV_CANON_CLOSE, gs, gm, on);
         }
-        return 1;                       /* press and release both: Canon never sees half a key */
+        if (code != PLAT_BTN_SYSTEM_NOISE)
+            push(EV_KEY, code, 0, 0);
+        return 0;                       /* shutter and system events always reach Canon */
     }
-    if (code == PLAT_BTN_PLAY && ui_open) {
-        /* Canon is about to draw playback: let it draw now, not 100 ms from now. The tick
-         * finishes the close (log, no restore: playback is Canon's screen). */
-        ui_open = 0;
-        restore_ok = 0;
-        plat_canon_bmp_suppress(0);
-        canon_state(&gs, &gm, &on);
-        push(EV_CANON_CLOSE, gs, gm, on);
-        return 0;
-    }
-    if (code != PLAT_BTN_TRASH && code != PLAT_BTN_MENU)
-        return 0;                       /* everything else is not ours: includes the shutter */
+    if (!ui_open && code != PLAT_BTN_TRASH)
+        return 0;                       /* closed: only Trash is ours */
+
     canon_state(&gs, &gm, &on);
     int ours = tf_should_draw(gs, gm, on);
 
@@ -110,14 +115,25 @@ int tf_ui_button(int code)
         push(EV_PASS, gs, gm, on);      /* Canon's erase etc. */
         return 0;
     }
-    /* MENU: only ever consumed to close our UI */
-    if (ui_open) {
+
+    /* Menu is open from here on, and this is a user button other than Trash. */
+    if (!ours)
+        return 0;                       /* Canon owns the screen; the tick closes us */
+    if (code == PLAT_BTN_MENU) {
         ui_open = 0;
-        restore_ok = ours;
-        push(ours ? EV_MENU_CLOSE : EV_CANON_CLOSE, gs, gm, on);
-        return ours;
+        restore_ok = 1;
+        push(EV_MENU_CLOSE, gs, gm, on);
+        return 1;
     }
-    return 0;
+    if (code == PLAT_BTN_UP || code == PLAT_BTN_DOWN) {
+        int d = code == PLAT_BTN_UP ? -1 : 1, n = sel + d;
+        if (n >= 0 && n < N_ROWS)
+            sel = n;
+        push(EV_ARROW, sel, d, 0);
+    } else if (code != PLAT_BTN_UP_R && code != PLAT_BTN_DOWN_R) {
+        push(EV_KEY, code, 1, 0);       /* consumed, does nothing (yet) */
+    }
+    return 1;                           /* press and release alike: Canon never sees half a key */
 }
 
 /* --- off-screen buffer --- */
@@ -202,6 +218,16 @@ int tf_ui_is_open(void)
 }
 
 /* --- log lines --- */
+static char *tf_put_hex(char *p, int v)
+{
+    static const char d[] = "0123456789abcdef";
+    int n = v > 0xFF ? 3 : v > 0xF ? 2 : 1;
+    for (int i = n - 1; i >= 0; i--)
+        *p++ = d[(v >> (4 * i)) & 15];
+    *p = 0;
+    return p;
+}
+
 char *tf_put_str(char *p, const char *s)
 {
     while (*s)
@@ -253,6 +279,16 @@ static void drain_log(void)
         case EV_MENU_CLOSE:   log_line("menu consume (close)", &e); break;
         case EV_PASS:         log_line("trash pass", &e); break;
         case EV_CANON_CLOSE:  log_line("button pass, canon owns screen", &e); break;
+        case EV_KEY: {
+            if (keys_logged++ >= KEY_LOG_MAX)
+                break;              /* the dial can flood this; keep room for open/close lines */
+            char l[48];
+            char *p = tf_put_str(l, "key 0x");
+            p = tf_put_hex(p, e.gs);
+            tf_put_str(p, e.gm ? " consumed" : " passed to canon");
+            log_line(l, 0);
+            break;
+        }
         case EV_ARROW: {
             char l[40];
             char *p = tf_put_str(l, e.gm < 0 ? "arrow up row=" : "arrow down row=");

@@ -97,6 +97,11 @@ void plat_bmp_restore(const unsigned char *src, int x, int y, int w, int h);
 #define PLAT_BTN_UP_R  0x28
 #define PLAT_BTN_DOWN  0x29  /* BGMT_PRESS_DOWN, released by 0x2A */
 #define PLAT_BTN_DOWN_R 0x2A
+#define PLAT_BTN_SYSTEM_MIN 0x48  /* 600D: button codes below are user keys; 0x48 and up are the shutter
+                                      * (0x48 half press, 0x49 release, 0x4A full press, 0x4B release) and
+                                      * Canon system events (0x61 OLC refresh, power/card-door commands) */
+#define PLAT_BTN_FULLSHUTTER 0x4A
+#define PLAT_BTN_SYSTEM_NOISE 0x61  /* arrives constantly; never worth a log line */
 #define PLAT_BTN_TRASH 0xD   /* BGMT_TRASH: one event per press, no release event on the 600D */
 
 /* Button hook. cb(code) runs in Canon's gui_main_task for every button event, BEFORE Canon

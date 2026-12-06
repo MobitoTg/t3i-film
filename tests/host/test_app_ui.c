@@ -10,6 +10,7 @@
 
 #define TRASH PLAT_BTN_TRASH
 #define MENU  PLAT_BTN_MENU
+#define PLAT_BTN_LEFT_FOR_TEST 2
 
 static void reset(void)
 {
@@ -89,16 +90,47 @@ static void menu_closes_only_when_open(void)
     CHECK(!suppress_on);
 }
 
-static void other_buttons_are_never_consumed(void)
+/* Closed: only Trash is ours. Open: every user button (press AND release, whatever it is) is
+ * swallowed; the shutter (half and full, press and release) and system events always pass. */
+static void closed_passes_every_button_open_consumes_every_user_button(void)
 {
-    int codes[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 0x13, 0x1C, 0x1D, 0x23, 0x24, 0x33, 0x48, 0xE, 0x10 };
     reset();
-    for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; i++)
-        CHECK_EQ(button_cb(codes[i]), 0);
+    for (int c = 0; c < 0x100; c++)
+        if (c != TRASH)
+            CHECK_EQ(button_cb(c), 0);         /* closed: nothing but Trash */
+    CHECK_EQ(nui, 0);
     button_cb(TRASH); tick();
-    for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; i++)
-        CHECK_EQ(button_cb(codes[i]), 0);      /* also while open, shutter included */
-    CHECK(tf_ui_is_open());
+    for (int c = 0; c < PLAT_BTN_SYSTEM_MIN; c++) {
+        if (c == TRASH || c == MENU)
+            continue;                          /* those two close the menu */
+        CHECK_EQ(button_cb(c), 1);             /* Left, Right, SET, Q, INFO, DISP, ISO, PLAY, zoom, dial... */
+    }
+    CHECK(tf_ui_is_open());                    /* none of them leaves the menu, PLAY included */
+    CHECK(suppress_on);
+}
+
+static void shutter_and_system_events_always_pass(void)
+{
+    int sys[] = { 0x48, 0x49, 0x4B, 0x61, 83, 85, 89, 0x8B, 0x100 };  /* 0x34/0x36 are event type 2: never offered to us */
+    reset();
+    button_cb(TRASH); tick();
+    for (unsigned i = 0; i < sizeof sys / sizeof sys[0]; i++)
+        CHECK_EQ(button_cb(sys[i]), 0);
+    CHECK(tf_ui_is_open());                    /* half shutter and the rest leave the menu up */
+    CHECK_EQ(restores, 0);
+}
+
+static void full_shutter_passes_and_gives_the_screen_to_canon(void)
+{
+    reset();
+    button_cb(TRASH); tick();
+    CHECK_EQ(button_cb(PLAT_BTN_FULLSHUTTER), 0);
+    CHECK(!tf_ui_is_open());
+    CHECK(!suppress_on);                       /* Canon can draw its review at once */
+    tick();
+    CHECK_EQ(restores, 0);
+    CHECK_EQ(button_cb(0x4B), 0);              /* the release is Canon's too */
+    CHECK_EQ(button_cb(PLAT_BTN_LEFT_FOR_TEST), 0);  /* and we are closed again */
 }
 
 static void canon_taking_the_screen_closes_without_painting_back(void)
@@ -176,9 +208,9 @@ static void arrows_are_consumed_only_while_open_and_move_the_row(void)
     CHECK(blits > b);                          /* the highlight was redrawn */
     CHECK(!strcmp(ui_log[3], "arrow up row=0"));
     CHECK(!strcmp(ui_log[4], "arrow down row=1"));
-    CHECK_EQ(button_cb(0x27 + 100), 0);        /* other keys still pass */
-    CHECK_EQ(button_cb(2), 0);                 /* left */
-    CHECK_EQ(button_cb(3), 0);                 /* right */
+    CHECK_EQ(button_cb(0x27 + 100), 0);        /* system codes still pass */
+    CHECK_EQ(button_cb(2), 1);                 /* left and right do nothing, and Canon never sees them */
+    CHECK_EQ(button_cb(3), 1);
     button_cb(TRASH); tick();                  /* closed again: arrows are Canon's, and reopening starts on row 0 */
     CHECK_EQ(button_cb(PLAT_BTN_DOWN), 0);
     button_cb(TRASH);
@@ -205,7 +237,7 @@ static void suppress_pairs_with_restore_on_every_close_path(void)
         if (path == 1) button_cb(MENU);
         if (path == 2) canon(1, 1, 1);         /* PLAY, seen by the tick */
         if (path == 3) canon(0, 0, 0);         /* display off */
-        if (path == 4) { CHECK_EQ(button_cb(PLAT_BTN_PLAY), 0); CHECK(!suppress_on); }  /* handler lets Canon draw at once */
+        if (path == 4) { CHECK_EQ(button_cb(PLAT_BTN_FULLSHUTTER), 0); CHECK(!suppress_on); }  /* Canon draws its review at once */
         tick();
         CHECK(!suppress_on);
         CHECK_EQ(suppress_calls, 1);
@@ -247,7 +279,9 @@ int main(void)
     RUN(passes_everywhere_else);
     RUN(trash_again_closes_and_restores);
     RUN(menu_closes_only_when_open);
-    RUN(other_buttons_are_never_consumed);
+    RUN(closed_passes_every_button_open_consumes_every_user_button);
+    RUN(shutter_and_system_events_always_pass);
+    RUN(full_shutter_passes_and_gives_the_screen_to_canon);
     RUN(canon_taking_the_screen_closes_without_painting_back);
     RUN(trash_racing_a_canon_screen_passes);
     RUN(display_off_passes);
