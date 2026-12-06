@@ -26,7 +26,9 @@ size_t hal_cells(const jc_info *info);
  * after blurring); threshold: luma level 0..254 where glow starts; radius_px: blur sigma in pixels. */
 int hal_init(hal_t *h, const jc_info *info, uint16_t *buf_a, uint16_t *buf_b,
              float strength, float threshold, float radius_px, uint32_t seed);
-int hal_analyze(hal_t *h, const uint8_t *in, size_t len);     /* pass 1: decode only, then blur */
+/* Pass 1: decode only, then blur. w is scratch (it will be re-parsed: pass &w->info to hal_init) and rd/rctx a
+ * FRESH reader at the start of the file. */
+int hal_analyze(hal_t *h, jc_work *w, jc_read rd, void *rctx);
 void hal_mcu(void *ctx, const jc_info *info, int mx, int my, int16_t blk[][64]);
 
 #endif

@@ -1,17 +1,17 @@
-#include <math.h>
+#include "fmath.h"
 #include "grain.h"
 
 void grain_init(grain_t *g, const jc_info *info, uint32_t seed, float strength, float size)
 {
     const uint16_t *q = info->dqt[info->comp[0].tq];
     if (size < 1.f) size = 1.f;
-    float k = (size - 1.f) * 0.35f, amp = sqrtf(size);
+    float k = (size - 1.f) * 0.35f, amp = fm_sqrt(size);
     g->seed = seed; g->kmax = 0; g->dc_q = q[0];
     g->lim_dc = 2047; g->lim_ac = 1023;
     for (int z = 0; z < 64; z++) {
         int n = jc_zigzag[z], u = n & 7, v = n >> 3;        /* orthonormal DCT: pixel std == coefficient std */
         float r2 = (float)(u * u + v * v);
-        float w = amp * expf(-0.5f * k * k * r2);
+        float w = amp * fm_exp_neg(0.5f * k * k * r2);
         if (z == 0) w *= 0.5f;                              /* block-to-block brightness jitter: keep modest */
         float sq = strength * w / (float)q[z];              /* in quantized units */
         g->sig[z] = (int32_t)(sq * (float)(1 << 24) / 147.8f + 0.5f);   /* 147.8 = std of sum of 4 bytes */

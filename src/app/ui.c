@@ -11,6 +11,7 @@
 #include "font.h"
 #include "stats.h"
 #include "rcp.h"
+#include "develop.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -48,6 +49,7 @@ static volatile int pick_req;      /* row + 1 the user pressed SET on; the tf_ui
 static int top, drawn_top;         /* first visible row */
 static volatile int restore_ok;    /* closing under Canon's own steam must not paint old pixels back */
 static int panel_drawn, since, drawn_sel, suppressed;
+static int last_dev;               /* the status row shows the develop hook's line, not the recipe's */
 
 /* Measured redraw cost, microseconds (see log_perf). The tf_ui task runs at the lowest priority, so
  * a sample that Canon's tasks interrupted shows up as a large max. */
@@ -138,7 +140,7 @@ int tf_ui_button(int code)
         return 0;                       /* Canon owns the screen; the tick closes us */
     if (code == PLAT_BTN_UP || code == PLAT_BTN_DOWN) {
         int d = code == PLAT_BTN_UP ? -1 : 1, n = sel + d;
-        if (n >= 0 && n < tf_rcp_count())
+        if (n >= 0 && n <= tf_rcp_count())      /* the last row is the develop hook */
             sel = n;
         push(EV_ARROW, sel, d, 0);
     } else if (code == PLAT_BTN_SET) {
@@ -194,11 +196,14 @@ void tf_ui_overlay(const char *text)
 
 static void draw_row(int i)
 {
-    if (i < top || i >= top + ROW_VISIBLE || i >= tf_rcp_count())
+    if (i < top || i >= top + ROW_VISIBLE || i > tf_rcp_count())
         return;
     int y = ROW_Y0 + (i - top) * ROW_STEP, on = i == sel;
     char label[48];
-    tf_rcp_label(i, label, sizeof label);
+    if (i == tf_rcp_count())
+        tf_put_str(tf_put_str(label, "  "), "Develop newest JPEG (test)");
+    else
+        tf_rcp_label(i, label, sizeof label);
     fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
     fb_text(ROW_X + 16, y + (ROW_H - tf_font_body.height) / 2, &tf_font_body,
             on ? &ramp_black : &ramp_on_black, label);
@@ -230,7 +235,7 @@ static void draw_screen_fb(void)
         draw_row(i);
     drawn_sel = sel;
     drawn_top = top;
-    draw_status(tf_rcp_status());
+    draw_status(last_dev ? tf_dev_status() : tf_rcp_status());
     fb_text(ROW_X, HINT_Y, &tf_font_small, &ramp_on_black, "Up/Down: move   SET: apply   TRASH: close");
 }
 
@@ -411,7 +416,13 @@ void tf_ui_tick(int gs, int gm, int on)
             pick_req = 0;
             draw_status("Working...");
             fb_flush();
-            tf_rcp_pick(row);               /* blocks for the read-backs: up to a few seconds */
+            if (row == tf_rcp_count()) {
+                last_dev = 1;
+                tf_dev_run();               /* blocks for the whole develop (tens of seconds on the body) */
+            } else {
+                last_dev = 0;
+                tf_rcp_pick(row);           /* blocks for the read-backs: up to a few seconds */
+            }
             draw_screen();
             since = 0;
         } else if (sel != drawn_sel) {

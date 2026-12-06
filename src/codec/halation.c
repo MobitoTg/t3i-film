@@ -1,4 +1,4 @@
-#include <math.h>
+#include "fmath.h"
 #include "halation.h"
 
 #ifndef EDGE_K
@@ -23,7 +23,7 @@ int hal_init(hal_t *h, const jc_info *in, uint16_t *a, uint16_t *b, float streng
     h->cbw = h->bw / h->rx; h->cbh = h->bh / h->ry;
     h->thr = threshold < 0 ? 0 : threshold > 254 ? 254 : (int)threshold;
     h->str_q8 = (int)(strength * 256.f + 0.5f);
-    float sb = radius_px / 8.f, w = sqrtf(4.f * sb * sb + 1.f);    /* 3 box passes ~ gaussian of this sigma */
+    float sb = radius_px / 8.f, w = fm_sqrt(4.f * sb * sb + 1.f);    /* 3 box passes ~ gaussian of this sigma */
     h->rad = (int)((w - 1.f) / 2.f + 0.5f); if (h->rad < 1) h->rad = 1;
     return JC_OK;
 }
@@ -42,16 +42,17 @@ static void box(const uint16_t *s, uint16_t *d, int len, int stride, int r)
 static uint32_t isqrt64(uint64_t v) { uint64_t r = 0, b = 1ull << 62; while (b > v) b >>= 2;
     while (b) { if (v >= r + b) { v -= r + b; r = (r >> 1) + b; } else r >>= 1; b >>= 2; } return (uint32_t)r; }
 
-int hal_analyze(hal_t *h, const uint8_t *buf, size_t len)
+int hal_analyze(hal_t *h, jc_work *w, jc_read rd, void *rctx)
 {
-    const jc_info *in = h->info; jc_dec d; int16_t blk[JC_MAX_BLK][64];
-    int rc = jc_dec_init(&d, in, buf, len);
+    const jc_info *in = h->info; jc_dec *d = &w->dec; int16_t (*blk)[64] = w->blk;
+    int rc = jc_parse_stream(w, rd, rctx);          /* re-reads the headers; w->info gets the same content */
     if (rc) return rc;
+    if ((rc = jc_dec_init(d, in, &w->in))) return rc;
     const uint16_t *q = in->dqt[in->comp[0].tq];
     int span = 255 - h->thr;
     for (int my = 0; my < in->mcus_y; my++)
         for (int mx = 0; mx < in->mcus_x; mx++) {
-            if ((rc = jc_dec_mcu(&d, blk))) return rc;
+            if ((rc = jc_dec_mcu(d, blk))) return rc;
             for (int i = 0; i < in->nblk; i++) {
                 if (in->blk_comp[i]) continue;
                 int bx = mx * in->comp[0].h + in->blk_dx[i], by = my * in->comp[0].v + in->blk_dy[i];

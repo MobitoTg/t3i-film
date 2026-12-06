@@ -194,6 +194,20 @@ int plat_file_remove(const char *path);
  * Returns the number of files seen, -1 if dir cannot be listed. Names are as Canon gives them (upper case 8.3). */
 int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void *arg);
 
+/* --- Streaming card files (M4 develop hook) --- */
+
+/* Open for reading / create for writing (the path must not exist: Canon's create does not check). NULL on failure. */
+void *plat_fopen_r(const char *path);
+void *plat_fopen_w(const char *path);
+/* Bytes read (0 at the end, negative on error) / written (less than n on error, e.g. card full). */
+int plat_fread(void *h, void *buf, unsigned n);
+int plat_fwrite(void *h, const void *buf, unsigned n);
+void plat_fclose(void *h);
+/* Rename; 0 on success. Canon's rename does not overwrite: remove the target first. */
+int plat_file_rename(const char *from, const char *to);
+/* Like plat_dir_list, but for sub-directories (names as Canon gives them, e.g. "100CANON"). */
+int plat_subdir_list(const char *dir, int (*cb)(const char *name, void *arg), void *arg);
+
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);
 

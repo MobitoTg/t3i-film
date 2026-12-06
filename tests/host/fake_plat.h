@@ -97,3 +97,6 @@ int tf_rcp_count(void) { return 3; }
 void tf_rcp_label(int i, char *out, unsigned max) { snprintf(out, max, "%s", row_text[i]); }
 void tf_rcp_pick(int i) { rcp_picks++; rcp_last_pick = i; }
 const char *tf_rcp_status(void) { return ""; }
+static int dev_runs;
+int tf_dev_run(void) { dev_runs++; return 0; }
+const char *tf_dev_status(void) { return ""; }

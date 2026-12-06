@@ -19,6 +19,7 @@
 
 enum {
     JC_OK = 0,
+    JC_ERR_IO = -5,         /* the source reader failed */
     JC_ERR_FORMAT = -1,     /* not a JPEG, or truncated headers */
     JC_ERR_UNSUPPORTED = -2,/* valid JPEG we deliberately don't handle */
     JC_ERR_DATA = -3,       /* corrupt entropy data (bad code, overrun, missing RSTn) */
@@ -26,6 +27,24 @@ enum {
 };
 
 #define JC_MAX_BLK 10       /* JPEG limit: blocks per MCU */
+#define JC_IN_BUF  16384    /* input chunk: the file is read through this window, never as a whole */
+#define JC_OUT_BUF 16384    /* output chunk handed to the sink */
+
+typedef int (*jc_sink)(void *ctx, const uint8_t *data, size_t n);   /* return 0 on success */
+/* Source reader: up to n bytes into buf; returns the count, 0 at end of file, negative on error. */
+typedef int (*jc_read)(void *ctx, uint8_t *buf, size_t n);
+
+/* Buffered, forward-only view of the source. Header bytes consumed while `tee` is set are also sent to it. */
+typedef struct {
+    jc_read rd; void *rctx;
+    uint8_t buf[JC_IN_BUF];
+    size_t pos, len, teepos;    /* buf[pos..len) is unread; buf[teepos..pos) is consumed but not yet teed */
+    size_t dropped;             /* bytes already shifted out of buf: absolute offset = dropped + pos */
+    int eof, err;
+    jc_sink tee; void *tctx;
+} jc_in;
+
+void jc_in_init(jc_in *in, jc_read rd, void *rctx);
 
 typedef struct { uint8_t bits[17]; uint8_t val[256]; } jc_hdef;   /* bits[1..16] code counts */
 
@@ -48,14 +67,16 @@ typedef struct {
 
 extern const uint8_t jc_zigzag[64];     /* zigzag index -> natural (row*8+col) index */
 
-int jc_parse(jc_info *info, const uint8_t *buf, size_t len);
+/* Reads the headers up to and including SOS (streaming, never more than one segment in RAM). If in->tee is
+ * set, every header byte is copied to it. On success the input is positioned at the first entropy byte. */
+int jc_parse(jc_info *info, jc_in *in);
 
 /* ---- decoder ---- */
 typedef struct { uint16_t look[512]; int32_t maxcode[18]; int32_t valoff[17]; const uint8_t *val; uint8_t ok; } jc_dtab;
 
 typedef struct {
     const jc_info *info;
-    const uint8_t *base, *p, *end;
+    jc_in *in;
     uint32_t acc; int nb;       /* bit buffer, newest bit in bit 0 */
     int vz;                     /* virtual zero bits appended after a marker/end */
     int marker_hit;
@@ -69,14 +90,12 @@ typedef struct {
 #define JC_F_PAD_NOT_ONES 1u    /* padding bits before a marker were not all 1 */
 #define JC_F_EXTRA_BYTES  2u    /* whole bytes between the last MCU and the marker */
 
-int jc_dec_init(jc_dec *d, const jc_info *info, const uint8_t *buf, size_t len);
+int jc_dec_init(jc_dec *d, const jc_info *info, jc_in *in);   /* in: positioned at the first entropy byte */
 int jc_dec_mcu(jc_dec *d, int16_t blk[][64]);        /* next MCU in scan order */
-/* After the last MCU: *scan_end = offset of the marker that ends the scan (start of the trailer). */
-int jc_dec_finish(jc_dec *d, size_t *scan_end);
+/* After the last MCU: moves the input to the marker that ends the scan (start of the trailer). */
+int jc_dec_finish(jc_dec *d);
 
 /* ---- encoder ---- */
-typedef int (*jc_sink)(void *ctx, const uint8_t *data, size_t n);   /* return 0 on success */
-
 typedef struct {
     const jc_info *info;
     jc_sink sink; void *ctx;
@@ -85,7 +104,7 @@ typedef struct {
     uint32_t mcu; uint8_t rst_n;
     uint16_t dccode[4][12]; uint8_t dclen[4][12];
     uint16_t accode[4][256]; uint8_t aclen[4][256];
-    uint8_t buf[1024]; size_t n;
+    uint8_t buf[JC_OUT_BUF]; size_t n;
     int err;
 } jc_enc;
 
@@ -97,7 +116,14 @@ int jc_enc_finish(jc_enc *e);     /* pads and flushes; does NOT write EOI */
 typedef void (*jc_mcu_cb)(void *ctx, const jc_info *info, int mx, int my, int16_t blk[][64]);
 typedef struct { unsigned flags; size_t scan_in_len; } jc_stats;
 
-/* in -> header copy, decoded MCUs through cb (may be NULL), re-encode, trailer copy -> sink. */
-int jc_process(const uint8_t *in, size_t len, jc_mcu_cb cb, void *cb_ctx, jc_sink sink, void *sink_ctx, jc_stats *st);
+/* All state of one run (about 50 KB). Callers allocate it (the camera task stack is too small for it). */
+typedef struct { jc_info info; jc_in in; jc_dec dec; jc_enc enc; int16_t blk[JC_MAX_BLK][64]; } jc_work;
+
+/* Headers only: fills w->info. For setting up the passes before the real run. */
+int jc_parse_stream(jc_work *w, jc_read rd, void *rctx);
+
+/* Source -> header copy, decoded MCUs through cb (may be NULL), re-encode, trailer copy -> sink.
+ * The source is read once, front to back, in JC_IN_BUF pieces. */
+int jc_process(jc_work *w, jc_read rd, void *rctx, jc_mcu_cb cb, void *cb_ctx, jc_sink sink, void *sink_ctx, jc_stats *st);
 
 #endif

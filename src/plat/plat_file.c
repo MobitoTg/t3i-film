@@ -72,3 +72,40 @@ int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void 
     FIO_FindClose(d);
     return n;
 }
+
+/* --- streaming files (M4): the develop hook reads and writes JPEGs in pieces --- */
+
+void *plat_fopen_r(const char *path)
+{
+    void *h = _FIO_OpenFile(path, O_RDONLY);
+    return fio_handle_ok(h) ? h : NULL;
+}
+
+void *plat_fopen_w(const char *path)
+{
+    void *h = _FIO_CreateFile(path);
+    return fio_handle_ok(h) ? h : NULL;
+}
+
+int plat_fread(void *h, void *buf, unsigned n) { return _FIO_ReadFile(h, buf, n); }
+int plat_fwrite(void *h, const void *buf, unsigned n) { return _FIO_WriteFile(h, buf, n); }
+void plat_fclose(void *h) { FIO_CloseFile(h); }
+int plat_file_rename(const char *from, const char *to) { return _FIO_RenameFile(from, to); }
+
+int plat_subdir_list(const char *dir, int (*cb)(const char *name, void *arg), void *arg)
+{
+    struct fio_file f;
+    struct fio_dirent *d = _FIO_FindFirstEx(dir, &f);
+    if (d == NULL || FIO_BAD(d))
+        return -1;
+    int n = 0;
+    do {
+        if (!(f.mode & ATTR_DIRECTORY) || f.name[0] == '.')
+            continue;
+        n++;
+        if (cb(f.name, arg))
+            break;
+    } while (FIO_FindNextEx(d, &f) == 0);
+    FIO_FindClose(d);
+    return n;
+}

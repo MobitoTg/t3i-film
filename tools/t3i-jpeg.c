@@ -10,6 +10,7 @@
 #include <time.h>
 #include <sys/resource.h>
 #include "../src/codec/jpegc.h"
+#include "../src/codec/jc_mem.h"
 #include "../src/codec/grain.h"
 #include "../src/codec/halation.h"
 
@@ -47,7 +48,7 @@ static int cmd_roundtrip(int argc, char **argv)
         if (!b) { fprintf(stderr, "%s: cannot read\n", argv[i]); bad++; continue; }
         sink_t s = { b, 0, 0, 0, NULL }; jc_stats st = {0};
         double t0 = now();
-        int rc = jc_process(b, n, NULL, NULL, cmp_sink, &s, &st);
+        int rc = jc_process_mem(b, n, NULL, NULL, cmp_sink, &s, &st);
         double dt = now() - t0;
         int ok = rc == 0 && !s.mismatch && s.pos == n;
         printf("%s %s  %zu bytes  %.3f s  flags=%u%s", ok ? "IDENTICAL" : "DIFFERENT", argv[i], n, dt, st.flags,
@@ -86,20 +87,21 @@ static int cmd_grain(int argc, char **argv)
     if (!b) { fprintf(stderr, "cannot read %s\n", argv[0]); return 1; }
     char tmp[4096]; snprintf(tmp, sizeof tmp, "%s.part", argv[1]);
     FILE *o = fopen(tmp, "wb"); if (!o) { perror(tmp); return 1; }
-    jc_info info; int rc = jc_parse(&info, b, n);
+    jc_info info; int rc = jc_parse_mem(&info, b, n);
     if (rc) { fprintf(stderr, "parse failed %d\n", rc); fclose(o); remove(tmp); return 1; }
     grain_t g; grain_init(&g, &info, seed, strength, size);
     hal_t hal; uint16_t *pa = NULL, *pb = NULL; combo_t cmb = { NULL, strength > 0 ? &g : NULL };
     sink_t s = { b, 0, 0, 0, o };
     double t0 = now();
     if (hs > 0) {
+        jc_work *wk = malloc(sizeof *wk); jc_mem mm = { b, n, 0, 0 };
         pa = malloc(hal_cells(&info) * 2); pb = malloc(hal_cells(&info) * 2);
-        if (!pa || !pb || (rc = hal_init(&hal, &info, pa, pb, hs, ht, hr, seed)) || (rc = hal_analyze(&hal, b, n)))
+        if (!pa || !pb || (rc = hal_init(&hal, &info, pa, pb, hs, ht, hr, seed)) || (rc = hal_analyze(&hal, wk, jc_mem_read, &mm)))
             { fprintf(stderr, "halation failed rc=%d\n", rc); fclose(o); remove(tmp); return 1; }
-        cmb.h = &hal;
+        free(wk); cmb.h = &hal;
     }
     double t1 = now();
-    rc = jc_process(b, n, combo_mcu, &cmb, file_sink, &s, NULL);
+    rc = jc_process_mem(b, n, combo_mcu, &cmb, file_sink, &s, NULL);
     double dt = now() - t0;
     if (fclose(o) || rc) { fprintf(stderr, "failed rc=%d\n", rc); remove(tmp); return 1; }
     if (rename(tmp, argv[1])) { perror("rename"); return 1; }

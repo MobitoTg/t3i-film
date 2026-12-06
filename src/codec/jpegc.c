@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <string.h>
 #include "jpegc.h"
 
@@ -9,75 +10,146 @@ const uint8_t jc_zigzag[64] = {
 
 static unsigned be16(const uint8_t *p) { return (unsigned)p[0] << 8 | p[1]; }
 
+/* ------------------------------------------------------------------ input window */
+
+void jc_in_init(jc_in *in, jc_read rd, void *rctx)
+{
+    in->rd = rd; in->rctx = rctx;
+    in->pos = in->len = in->teepos = in->dropped = 0;
+    in->eof = in->err = 0;
+    in->tee = NULL; in->tctx = NULL;
+}
+
+static void in_tee(jc_in *in)
+{
+    if (in->tee && in->pos > in->teepos && !in->err && in->tee(in->tctx, in->buf + in->teepos, in->pos - in->teepos))
+        in->err = JC_ERR_SINK;
+    in->teepos = in->pos;
+}
+
+/* Make at least k unread bytes available (fewer only at the end of the file or on error); returns how many are. */
+static size_t in_need(jc_in *in, size_t k)
+{
+    if (in->len - in->pos >= k || in->eof || in->err) return in->len - in->pos;
+    in_tee(in);
+    memmove(in->buf, in->buf + in->pos, in->len - in->pos);
+    in->dropped += in->pos; in->len -= in->pos; in->pos = in->teepos = 0;
+    while (in->len < k && !in->eof) {
+        int r = in->rd(in->rctx, in->buf + in->len, JC_IN_BUF - in->len);
+        if (r < 0) { in->err = JC_ERR_IO; break; }
+        if (r == 0) in->eof = 1;
+        in->len += (size_t)r;
+    }
+    return in->len - in->pos;
+}
+
+static size_t in_off(const jc_in *in) { return in->dropped + in->pos; }
+
+/* Copy n bytes out (dst may be NULL to skip them). 0 on success. */
+static int in_take(jc_in *in, uint8_t *dst, size_t n)
+{
+    while (n) {
+        size_t a = in_need(in, 1);
+        if (!a) return in->err ? in->err : JC_ERR_FORMAT;
+        if (a > n) a = n;
+        if (dst) { memcpy(dst, in->buf + in->pos, a); dst += a; }
+        in->pos += a; n -= a;
+    }
+    return JC_OK;
+}
+
+/* Everything unread goes to the sink, then the rest of the source until its end. */
+static int in_copy_rest(jc_in *in, jc_sink sink, void *ctx)
+{
+    for (;;) {
+        if (in->pos < in->len && sink(ctx, in->buf + in->pos, in->len - in->pos)) return JC_ERR_SINK;
+        in->pos = in->len; in->teepos = in->pos;
+        if (in->eof) return in->err;
+        in_need(in, 1);
+        if (in->err) return in->err;
+        if (in->pos >= in->len) return JC_OK;
+    }
+}
+
 /* ------------------------------------------------------------------ parser */
 
-int jc_parse(jc_info *in, const uint8_t *b, size_t n)
+#define SEG_MAX 1100            /* largest DQT / SOF / DHT / SOS / DRI segment body we accept (4 full DHT tables = 1092) */
+
+int jc_parse(jc_info *in, jc_in *s)
 {
+    uint8_t seg[SEG_MAX];
+    int rc, have_sof = 0;
     memset(in, 0, sizeof *in);
-    if (n < 4 || b[0] != 0xFF || b[1] != 0xD8) return JC_ERR_FORMAT;
-    size_t i = 2; int have_sof = 0;
-    while (i + 4 <= n) {
-        if (b[i] != 0xFF) return JC_ERR_FORMAT;
-        unsigned m = b[i + 1];
-        if (m == 0xFF) { i++; continue; }                       /* fill byte */
-        size_t L = be16(b + i + 2);
-        if (L < 2 || i + 2 + L > n) return JC_ERR_FORMAT;
-        const uint8_t *s = b + i + 4; size_t sl = L - 2;
+    if ((rc = in_take(s, seg, 2))) return rc == JC_ERR_FORMAT ? JC_ERR_FORMAT : rc;
+    if (seg[0] != 0xFF || seg[1] != 0xD8) return JC_ERR_FORMAT;
+    for (;;) {
+        unsigned m;
+        if ((rc = in_take(s, seg, 2))) return rc;
+        if (seg[0] != 0xFF) return JC_ERR_FORMAT;
+        m = seg[1];
+        while (m == 0xFF) { if ((rc = in_take(s, seg + 1, 1))) return rc; m = seg[1]; }    /* fill bytes */
+        if (m == 0xD9 || m == 0xD8) return JC_ERR_FORMAT;
+        if ((rc = in_take(s, seg, 2))) return rc;
+        size_t L = be16(seg);
+        if (L < 2) return JC_ERR_FORMAT;
+        size_t sl = L - 2;
+        int wanted = m == 0xDB || m == 0xC0 || m == 0xC1 || m == 0xC4 || m == 0xDD || m == 0xDA;
+        if (m >= 0xC2 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) return JC_ERR_UNSUPPORTED;   /* progressive, lossless, arithmetic */
+        if (!wanted) { if ((rc = in_take(s, NULL, sl))) return rc; continue; }
+        if (sl > SEG_MAX) return JC_ERR_UNSUPPORTED;
+        if ((rc = in_take(s, seg, sl))) return rc;
+        const uint8_t *p = seg;
         if (m == 0xDB) {
             while (sl) {
-                unsigned pq = s[0] >> 4, tq = s[0] & 15;
+                unsigned pq = p[0] >> 4, tq = p[0] & 15;
                 if (pq != 0) return JC_ERR_UNSUPPORTED;           /* 16-bit tables */
                 if (tq > 3 || sl < 65) return JC_ERR_FORMAT;
-                for (int k = 0; k < 64; k++) in->dqt[tq][k] = s[1 + k];
-                in->dqt_set[tq] = 1; s += 65; sl -= 65;
+                for (int k = 0; k < 64; k++) in->dqt[tq][k] = p[1 + k];
+                in->dqt_set[tq] = 1; p += 65; sl -= 65;
             }
         } else if (m == 0xC0 || m == 0xC1) {
-            if (sl < 6 || s[0] != 8) return JC_ERR_UNSUPPORTED;
-            in->height = (uint16_t)be16(s + 1); in->width = (uint16_t)be16(s + 3); in->ncomp = s[5];
+            if (sl < 6 || p[0] != 8) return JC_ERR_UNSUPPORTED;
+            in->height = (uint16_t)be16(p + 1); in->width = (uint16_t)be16(p + 3); in->ncomp = p[5];
             if (!in->width || !in->height) return JC_ERR_UNSUPPORTED;   /* height 0 = DNL */
             if ((in->ncomp != 1 && in->ncomp != 3) || sl < 6u + 3u * in->ncomp) return JC_ERR_UNSUPPORTED;
             for (int c = 0; c < in->ncomp; c++) {
-                in->comp[c].id = s[6 + 3 * c]; in->comp[c].h = s[7 + 3 * c] >> 4;
-                in->comp[c].v = s[7 + 3 * c] & 15; in->comp[c].tq = s[8 + 3 * c];
+                in->comp[c].id = p[6 + 3 * c]; in->comp[c].h = p[7 + 3 * c] >> 4;
+                in->comp[c].v = p[7 + 3 * c] & 15; in->comp[c].tq = p[8 + 3 * c];
                 if (in->comp[c].h < 1 || in->comp[c].h > 4 || in->comp[c].v < 1 || in->comp[c].v > 4 || in->comp[c].tq > 3)
                     return JC_ERR_UNSUPPORTED;
             }
             have_sof = 1;
-        } else if ((m >= 0xC2 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC)) {
-            return JC_ERR_UNSUPPORTED;                           /* progressive, lossless, arithmetic */
         } else if (m == 0xC4) {
             while (sl) {
                 if (sl < 17) return JC_ERR_FORMAT;
-                unsigned tc = s[0] >> 4, th = s[0] & 15; unsigned tot = 0;
+                unsigned tc = p[0] >> 4, th = p[0] & 15; unsigned tot = 0;
                 if (tc > 1 || th > 3) return JC_ERR_FORMAT;
                 jc_hdef *h = tc ? &in->ac[th] : &in->dc[th];
                 h->bits[0] = 0;
-                for (int k = 1; k <= 16; k++) { h->bits[k] = s[k]; tot += s[k]; }
+                for (int k = 1; k <= 16; k++) { h->bits[k] = p[k]; tot += p[k]; }
                 if (tot > 256 || sl < 17 + tot) return JC_ERR_FORMAT;
-                memset(h->val, 0, sizeof h->val); memcpy(h->val, s + 17, tot);
-                (tc ? in->ac_set : in->dc_set)[th] = 1; s += 17 + tot; sl -= 17 + tot;
+                memset(h->val, 0, sizeof h->val); memcpy(h->val, p + 17, tot);
+                (tc ? in->ac_set : in->dc_set)[th] = 1; p += 17 + tot; sl -= 17 + tot;
             }
         } else if (m == 0xDD) {
             if (sl < 2) return JC_ERR_FORMAT;
-            in->restart_interval = (uint16_t)be16(s);
-        } else if (m == 0xDA) {
-            if (!have_sof || sl < 1 || s[0] != in->ncomp || sl < 1u + 2u * s[0] + 3) return JC_ERR_UNSUPPORTED;
+            in->restart_interval = (uint16_t)be16(p);
+        } else {                                                  /* 0xDA: SOS, the last header */
+            if (!have_sof || sl < 1 || p[0] != in->ncomp || sl < 1u + 2u * p[0] + 3) return JC_ERR_UNSUPPORTED;
             for (int c = 0; c < in->ncomp; c++) {
-                if (s[1 + 2 * c] != in->comp[c].id) return JC_ERR_UNSUPPORTED;   /* multi-scan / reordered */
-                in->comp[c].td = s[2 + 2 * c] >> 4; in->comp[c].ta = s[2 + 2 * c] & 15;
+                if (p[1 + 2 * c] != in->comp[c].id) return JC_ERR_UNSUPPORTED;   /* multi-scan / reordered */
+                in->comp[c].td = p[2 + 2 * c] >> 4; in->comp[c].ta = p[2 + 2 * c] & 15;
                 if (in->comp[c].td > 3 || in->comp[c].ta > 3 || !in->dc_set[in->comp[c].td] ||
                     !in->ac_set[in->comp[c].ta] || !in->dqt_set[in->comp[c].tq]) return JC_ERR_FORMAT;
             }
-            const uint8_t *t = s + 1 + 2 * in->ncomp;
+            const uint8_t *t = p + 1 + 2 * in->ncomp;
             if (t[0] != 0 || t[1] != 63 || t[2] != 0) return JC_ERR_UNSUPPORTED;
-            in->scan_off = i + 2 + L;
+            in->scan_off = in_off(s);
             break;
-        } else if (m == 0xD9 || m == 0xD8) {
-            return JC_ERR_FORMAT;
         }
-        i += 2 + L;
     }
-    if (!in->scan_off) return JC_ERR_FORMAT;
+    in_tee(s);
+    if (s->err) return s->err;
 
     /* MCU layout */
     if (in->ncomp == 1) {
@@ -127,10 +199,10 @@ static int build_dtab(jc_dtab *t, const jc_hdef *h)
     return JC_OK;
 }
 
-int jc_dec_init(jc_dec *d, const jc_info *info, const uint8_t *buf, size_t len)
+int jc_dec_init(jc_dec *d, const jc_info *info, jc_in *in)
 {
     memset(d, 0, sizeof *d);
-    d->info = info; d->base = buf; d->p = buf + info->scan_off; d->end = buf + len;
+    d->info = info; d->in = in;
     for (int i = 0; i < 4; i++) {
         if (info->dc_set[i] && build_dtab(&d->dc[i], &info->dc[i])) return JC_ERR_FORMAT;
         if (info->ac_set[i] && build_dtab(&d->ac[i], &info->ac[i])) return JC_ERR_FORMAT;
@@ -140,17 +212,35 @@ int jc_dec_init(jc_dec *d, const jc_info *info, const uint8_t *buf, size_t len)
 
 static void fill(jc_dec *d)
 {
+    jc_in *in = d->in;
     while (d->nb <= 24) {
         unsigned b = 0;
-        if (d->marker_hit || d->p >= d->end) { d->marker_hit = 1; d->vz += 8; }
+        if (d->marker_hit) d->vz += 8;
         else {
-            b = *d->p++;
-            if (b == 0xFF) {
-                if (d->p < d->end && *d->p == 0x00) d->p++;
-                else { d->p--; d->marker_hit = 1; b = 0; d->vz += 8; }   /* leave the marker unread */
+            if (in->len - in->pos < 2) in_need(in, 2);
+            size_t av = in->len - in->pos;
+            if (!av) { d->marker_hit = 1; d->vz += 8; }                          /* end of file or read error */
+            else {
+                b = in->buf[in->pos];
+                if (b == 0xFF) {
+                    if (av >= 2 && in->buf[in->pos + 1] == 0x00) in->pos += 2;   /* stuffed 0xFF */
+                    else { b = 0; d->marker_hit = 1; d->vz += 8; }               /* a marker: leave it unread */
+                } else in->pos++;
             }
         }
         d->acc = d->acc << 8 | b; d->nb += 8;
+    }
+}
+
+/* Move the input to the next marker (FF followed by neither 00 nor FF). Returns 1 if bytes were skipped. */
+static int seek_marker(jc_in *in)
+{
+    int skipped = 0;
+    for (;;) {
+        if (in->len - in->pos < 2) in_need(in, 2);
+        if (in->len - in->pos < 2) return skipped;
+        if (in->buf[in->pos] == 0xFF && in->buf[in->pos + 1] != 0 && in->buf[in->pos + 1] != 0xFF) return skipped;
+        in->pos++; skipped = 1;
     }
 }
 
@@ -215,14 +305,10 @@ int jc_dec_mcu(jc_dec *d, int16_t blk[][64])
     const jc_info *in = d->info;
     if (in->restart_interval && d->mcu && d->mcu % in->restart_interval == 0) {
         align(d);
-        if (!d->marker_hit) {                              /* reader had not reached the marker yet */
-            const uint8_t *q = d->p;
-            while (q + 1 < d->end && !(q[0] == 0xFF && q[1] != 0 && q[1] != 0xFF)) q++;
-            if (q != d->p) d->flags |= JC_F_EXTRA_BYTES;
-            d->p = q;
-        }
-        if (d->p + 2 > d->end || d->p[0] != 0xFF || d->p[1] != (0xD0 | (d->rst_next & 7))) return JC_ERR_DATA;
-        d->p += 2; d->rst_next++; d->marker_hit = 0;
+        jc_in *in = d->in;
+        if (!d->marker_hit && seek_marker(in)) d->flags |= JC_F_EXTRA_BYTES;   /* reader had not reached the marker yet */
+        if (in_need(in, 2) < 2 || in->buf[in->pos] != 0xFF || in->buf[in->pos + 1] != (0xD0 | (d->rst_next & 7))) return JC_ERR_DATA;
+        in->pos += 2; d->rst_next++; d->marker_hit = 0;
         d->pred[0] = d->pred[1] = d->pred[2] = 0;
     }
     for (int b = 0; b < in->nblk; b++) {
@@ -234,14 +320,11 @@ int jc_dec_mcu(jc_dec *d, int16_t blk[][64])
     return JC_OK;
 }
 
-int jc_dec_finish(jc_dec *d, size_t *scan_end)
+int jc_dec_finish(jc_dec *d)
 {
     align(d);
-    const uint8_t *p = d->p;
-    if (!d->marker_hit)
-        while (p + 1 < d->end && !(p[0] == 0xFF && p[1] != 0 && p[1] != 0xFF)) { p++; d->flags |= JC_F_EXTRA_BYTES; }
-    *scan_end = (size_t)(p - d->base);
-    return JC_OK;
+    if (!d->marker_hit && seek_marker(d->in)) d->flags |= JC_F_EXTRA_BYTES;
+    return d->in->err;
 }
 
 /* ------------------------------------------------------------------ encoder */
@@ -343,24 +426,30 @@ int jc_enc_finish(jc_enc *e)
 
 /* ------------------------------------------------------------------ pipeline */
 
-int jc_process(const uint8_t *in, size_t len, jc_mcu_cb cb, void *cb_ctx, jc_sink sink, void *sink_ctx, jc_stats *st)
+int jc_parse_stream(jc_work *w, jc_read rd, void *rctx)
 {
-    jc_info info; jc_dec d; jc_enc e; int16_t blk[JC_MAX_BLK][64];
-    int rc = jc_parse(&info, in, len);
-    if (rc) return rc;
-    if ((rc = jc_dec_init(&d, &info, in, len))) return rc;
-    if (sink(sink_ctx, in, info.scan_off)) return JC_ERR_SINK;
-    jc_enc_init(&e, &info, sink, sink_ctx);
-    for (int my = 0; my < info.mcus_y; my++)
-        for (int mx = 0; mx < info.mcus_x; mx++) {
-            if ((rc = jc_dec_mcu(&d, blk))) return rc;
-            if (cb) cb(cb_ctx, &info, mx, my, blk);
-            if ((rc = jc_enc_mcu(&e, blk))) return rc;
+    jc_in_init(&w->in, rd, rctx);
+    return jc_parse(&w->info, &w->in);
+}
+
+int jc_process(jc_work *w, jc_read rd, void *rctx, jc_mcu_cb cb, void *cb_ctx, jc_sink sink, void *sink_ctx, jc_stats *st)
+{
+    jc_info *info = &w->info;
+    int rc;
+    jc_in_init(&w->in, rd, rctx);
+    w->in.tee = sink; w->in.tctx = sink_ctx;           /* the header goes straight through */
+    if ((rc = jc_parse(info, &w->in))) return rc;
+    w->in.tee = NULL;
+    if ((rc = jc_dec_init(&w->dec, info, &w->in))) return rc;
+    jc_enc_init(&w->enc, info, sink, sink_ctx);
+    for (int my = 0; my < info->mcus_y; my++)
+        for (int mx = 0; mx < info->mcus_x; mx++) {
+            if ((rc = jc_dec_mcu(&w->dec, w->blk))) return rc;
+            if (cb) cb(cb_ctx, info, mx, my, w->blk);
+            if ((rc = jc_enc_mcu(&w->enc, w->blk))) return rc;
         }
-    size_t end;
-    jc_dec_finish(&d, &end);
-    if ((rc = jc_enc_finish(&e))) return rc;
-    if (st) { st->flags = d.flags; st->scan_in_len = end - info.scan_off; }
-    if (end < len && sink(sink_ctx, in + end, len - end)) return JC_ERR_SINK;
-    return JC_OK;
+    if ((rc = jc_dec_finish(&w->dec))) return rc;
+    if (st) { st->flags = w->dec.flags; st->scan_in_len = in_off(&w->in) - info->scan_off; }
+    if ((rc = jc_enc_finish(&w->enc))) return rc;
+    return in_copy_rest(&w->in, sink, sink_ctx);
 }
