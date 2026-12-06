@@ -64,13 +64,33 @@ static unsigned io_read_us, io_write_us;
 static unsigned bytes_in, bytes_out;
 
 typedef struct { void *h; } rd_t;
+static unsigned rd_off;                 /* offset in the current source pass */
+static int rd_failed, rd_last_want, rd_last_got;
 static int rd_cb(void *c, uint8_t *buf, size_t n)
 {
     unsigned t0 = now_us();
     int k = plat_fread(((rd_t *)c)->h, buf, (unsigned)n);
     io_read_us += now_us() - t0;
-    if (k > 0) bytes_in += (unsigned)k;
+    rd_last_want = (int)n; rd_last_got = k;
+    if (k > 0) { bytes_in += (unsigned)k; rd_off += (unsigned)k; }
+    else if (k < 0 && !rd_failed) {     /* a card read error is a read error, whatever the codec makes of the bytes */
+        char line[100], *p = tf_put_str(line, "read error at offset "); p = tf_put_int(p, (int)rd_off);
+        p = tf_put_str(p, ": asked "); p = tf_put_int(p, (int)n); p = tf_put_str(p, ", got "); tf_put_int(p, k);
+        dlog(line, 0);
+        rd_failed = 1;
+    }
     return k;
+}
+
+/* Where a codec failure happened: source offset and the last read, so a failure on the body can be told apart. */
+static void log_where(const char *what, int rc)
+{
+    char line[140], *p = tf_put_str(line, what);
+    p = tf_put_str(p, " rc="); p = tf_put_int(p, rc);
+    p = tf_put_str(p, " at source offset "); p = tf_put_int(p, (int)rd_off);
+    p = tf_put_str(p, ", last read asked "); p = tf_put_int(p, rd_last_want);
+    p = tf_put_str(p, " got "); tf_put_int(p, rd_last_got);
+    dlog(line, 0);
 }
 
 typedef struct { void *h; uint8_t tail[2]; int failed; } wr_t;
@@ -182,8 +202,11 @@ int tf_dev_run(void)
     rd_t rd;
     rd.h = plat_fopen_r(src);
     if (!rd.h) { fail(TF_DEV_READ, "Cannot read the source JPEG", 0); return TF_DEV_READ; }
+    rd_off = 0; rd_failed = 0;
     rc = jc_parse_stream(wk, rd_cb, &rd);
     plat_fclose(rd.h);
+    if (rc) log_where("header parse failed", rc);
+    if (rd_failed || rc == JC_ERR_IO) { fail(TF_DEV_READ, "Card read error (LOG.TXT)", 0); return TF_DEV_READ; }
     if (rc == JC_ERR_UNSUPPORTED || rc == JC_ERR_FORMAT) { fail(TF_DEV_NOT_BASELINE, "Not a baseline JPEG: left alone", 0); return TF_DEV_NOT_BASELINE; }
     if (rc) { fail(TF_DEV_READ, "Cannot read the source JPEG", 0); return TF_DEV_READ; }
     unsigned cells = (unsigned)hal_cells(&wk->info);
@@ -215,9 +238,12 @@ int tf_dev_run(void)
     unsigned t1 = now_us();
     rd.h = plat_fopen_r(src);
     if (!rd.h) { fail(TF_DEV_READ, "Cannot read the source JPEG", 0); return TF_DEV_READ; }
+    rd_off = 0; rd_failed = 0;
     rc = hal_analyze(&hal, wk, rd_cb, &rd);
     plat_fclose(rd.h);
     unsigned t2 = now_us();
+    if (rc) log_where("pass 1 failed", rc);
+    if (rc && (rd_failed || rc == JC_ERR_IO)) { fail(TF_DEV_READ, "Card read error (LOG.TXT)", 0); return TF_DEV_READ; }
     if (rc) { fail(TF_DEV_CODEC, "Source JPEG is damaged: left alone", 0); return TF_DEV_CODEC; }
     p = tf_put_str(line, "pass 1 (halation analysis): "); p = put_ms(p, t2 - t1);
     p = tf_put_str(p, ", card read "); p = put_ms(p, io_read_us);
@@ -235,10 +261,13 @@ int tf_dev_run(void)
     combo_t cb = { &hal, &gr, 0 };
     jc_stats st;
     unsigned t3 = now_us();
+    rd_off = 0; rd_failed = 0;
     rc = jc_process(wk, rd_cb, &rd, combo_mcu, &cb, wr_cb, &wr, &st);
     plat_fclose(rd.h);
     plat_fclose(wr.h);
     unsigned t4 = now_us();
+    if (rc && !wr.failed) log_where("pass 2 failed", rc);
+    if (!wr.failed && (rd_failed || rc == JC_ERR_IO)) { fail(TF_DEV_READ, "Card read error: original untouched (LOG.TXT)", part); return TF_DEV_READ; }
     if (wr.failed) { fail(TF_DEV_WRITE, "Write failed (card full?): original untouched", part); return TF_DEV_WRITE; }
     if (rc || st.flags || wr.tail[0] != 0xFF || wr.tail[1] != 0xD9 || bytes_out < 1024) {
         fail(TF_DEV_CODEC, "Result failed its check: original untouched", part);

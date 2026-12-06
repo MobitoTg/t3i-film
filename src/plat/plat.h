@@ -199,7 +199,8 @@ int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void 
 /* Open for reading / create for writing (the path must not exist: Canon's create does not check). NULL on failure. */
 void *plat_fopen_r(const char *path);
 void *plat_fopen_w(const char *path);
-/* Bytes read (0 at the end, negative on error) / written (less than n on error, e.g. card full). */
+/* Bytes read (fills n unless the file ends; 0 at the end, negative on error) / written (less than n on error, e.g. card full).
+ * Both go through a DMA-safe staging buffer: Canon's file calls bypass the data cache, so any buffer may be passed. */
 int plat_fread(void *h, void *buf, unsigned n);
 int plat_fwrite(void *h, const void *buf, unsigned n);
 void plat_fclose(void *h);

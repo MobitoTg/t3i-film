@@ -9,6 +9,7 @@
  */
 #include "dryos.h"
 #include "plat.h"
+#include <string.h>
 #include "fio_atomic.h"
 
 extern FILE *_FIO_OpenFile(const char *name, unsigned mode);
@@ -87,8 +88,61 @@ void *plat_fopen_w(const char *path)
     return fio_handle_ok(h) ? h : NULL;
 }
 
-int plat_fread(void *h, void *buf, unsigned n) { return _FIO_ReadFile(h, buf, n); }
-int plat_fwrite(void *h, const void *buf, unsigned n) { return _FIO_WriteFile(h, buf, n); }
+/* Canon's file calls move data by DMA, which bypasses the CPU's data cache. A cacheable buffer then holds stale
+ * lines on a read (the CPU sees old bytes) and a write sends memory that misses the CPU's dirty lines. Magic Lantern
+ * therefore always gives FIO a DMA buffer (fio_malloc, uncached alias). We do the same: one 16 KB staging buffer from
+ * Canon's heap, only ever touched through its uncached alias (UNCACHEABLE: address | 0x40000000), cleaned once. */
+#define STAGE_SIZE 16384
+static unsigned char *stage;
+
+static unsigned char *stage_get(void)
+{
+    if (!stage) {
+        unsigned char *p = plat_alloc(STAGE_SIZE);
+        if (!p)
+            return NULL;
+        _sync_caches();                     /* no dirty line of this block may be written back over DMA data later */
+        stage = UNCACHEABLE(p);
+    }
+    return stage;
+}
+
+/* Fills n bytes unless the file ends first: returns the count (0 at the end), or a negative error if nothing was read. */
+int plat_fread(void *h, void *buf, unsigned n)
+{
+    unsigned char *st = stage_get(), *d = buf;
+    unsigned got = 0;
+    if (!st)
+        return -1;
+    while (got < n) {
+        unsigned want = n - got < STAGE_SIZE ? n - got : STAGE_SIZE;
+        int r = _FIO_ReadFile(h, st, want);
+        if (r <= 0)
+            return got ? (int)got : (r < 0 ? r : 0);
+        memcpy(d + got, st, (unsigned)r);
+        got += (unsigned)r;
+    }
+    return (int)got;
+}
+
+/* n on success; less than n (or negative) if the card refused. */
+int plat_fwrite(void *h, const void *buf, unsigned n)
+{
+    unsigned char *st = stage_get();
+    const unsigned char *s = buf;
+    unsigned done = 0;
+    if (!st)
+        return -1;
+    while (done < n) {
+        unsigned c = n - done < STAGE_SIZE ? n - done : STAGE_SIZE;
+        memcpy(st, s + done, c);
+        int w = _FIO_WriteFile(h, st, c);
+        if (w != (int)c)
+            return done + (w > 0 ? (unsigned)w : 0);
+        done += c;
+    }
+    return (int)done;
+}
 void plat_fclose(void *h) { FIO_CloseFile(h); }
 int plat_file_rename(const char *from, const char *to) { return _FIO_RenameFile(from, to); }
 

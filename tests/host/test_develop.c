@@ -18,7 +18,7 @@
 static struct { char path[64]; uint8_t *d; unsigned n; int used; } fs[NF];
 static struct { int f, pos, w; } hd[8];
 static char logbuf[40][200]; static int nlog;
-static int busy_rc, safe, alloc_ok, write_limit, rename_fail;
+static int busy_rc, safe, alloc_ok, write_limit, rename_fail, read_fail_at;
 static unsigned fake_us;
 
 static int find(const char *p) { for (int i = 0; i < NF; i++) if (fs[i].used && !strcmp(fs[i].path, p)) return i; return -1; }
@@ -57,7 +57,7 @@ void *plat_fopen_w(const char *p)
     put_file(p, (const uint8_t *)"", 0);
     return plat_fopen_r(p);
 }
-int plat_fread(void *h, void *b, unsigned n) { __typeof__(hd[0]) *x = h; unsigned a = fs[x->f - 1].n - x->pos; if (a > n) a = n; memcpy(b, fs[x->f - 1].d + x->pos, a); x->pos += a; return (int)a; }
+int plat_fread(void *h, void *b, unsigned n) { __typeof__(hd[0]) *x = h; if (read_fail_at >= 0 && (int)x->pos >= read_fail_at) return -1; unsigned a = fs[x->f - 1].n - x->pos; if (a > n) a = n; memcpy(b, fs[x->f - 1].d + x->pos, a); x->pos += a; return (int)a; }
 int plat_fwrite(void *h, const void *b, unsigned n)
 {
     __typeof__(hd[0]) *x = h; int i = x->f - 1;
@@ -88,7 +88,7 @@ static void make_image(void)
 static void reset(void)
 {
     for (int i = 0; i < NF; i++) if (fs[i].used) del(i);
-    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = 0; alloc_ok = 1; write_limit = -1;
+    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = 0; read_fail_at = -1; read_fail_at = -1; alloc_ok = 1; write_limit = -1;
     put_file("B:/DCIM/100CANON/IMG_0003.JPG", srcimg, srclen);
     put_file(SRC, srcimg, srclen);
 }
@@ -163,6 +163,17 @@ static void a_full_card_leaves_no_partial_file(void)
     CHECK_EQ(tf_dev_run(), TF_DEV_WRITE); CHECK(original_intact());
 }
 
+static void a_card_read_error_is_a_read_error_not_damage(void)
+{
+    int where[] = { 0, 200, 4000 };                          /* in the header, and mid-scan in pass 1 */
+    for (int i = 0; i < 3; i++) {
+        reset(); read_fail_at = where[i];
+        CHECK_EQ(tf_dev_run(), TF_DEV_READ);
+        CHECK_EQ(files_named("B:/DCIM/100CANON/T3I_"), 0); CHECK(original_intact());
+        CHECK(logged("read error at offset"));
+    }
+}
+
 static void a_damaged_source_is_left_alone(void)
 {
     reset();
@@ -180,6 +191,7 @@ int main(void)
     RUN(refusals_write_nothing);
     RUN(a_non_baseline_jpeg_is_left_alone);
     RUN(a_full_card_leaves_no_partial_file);
+    RUN(a_card_read_error_is_a_read_error_not_damage);
     RUN(a_damaged_source_is_left_alone);
     for (int i = 0; i < nallocs; i++) free(allocs[i]);
     for (int i = 0; i < NF; i++) if (fs[i].used) del(i);
