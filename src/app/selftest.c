@@ -10,6 +10,7 @@
 #include "main.h"
 #include "plat.h"
 #include "rcp.h"
+#include "develop.h"
 
 #define MAXV 0x20
 
@@ -137,5 +138,11 @@ void tf_selftest(void)
     say(equal_to_before() ? "RESULT restored settings equal the original, byte for byte: YES"
                           : "RESULT restored settings equal the original, byte for byte: NO", 0);
     say(plat_file_exists(TF_APP_DIR "/ORIG.CFG") ? "ORIG.CFG still present after restore" : "ORIG.CFG removed after restore", 0);
+    /* M4 slice 3: the develop hook on whatever IMG_nnnn.JPG the card image carries (make sd-image DCIM_JPEG=...) */
+    say("develop hook: start", 0);
+    int dr = tf_dev_run();
+    tf_put_int(b, dr);
+    say("develop rc (0 = ok): ", b);
+    say("develop status: ", tf_dev_status());
     say("done", 0);
 }

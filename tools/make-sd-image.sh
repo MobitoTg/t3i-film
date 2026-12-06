@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build a bootable-card image for the emulator (architecture §13.6).
 #
-#   tools/make-sd-image.sh [--autoexec FILE] [--safe] [--recipes DIR]... [--size-mib N] [OUT]
+#   tools/make-sd-image.sh [--autoexec FILE] [--safe] [--recipes DIR]... [--dcim-jpeg FILE] [--size-mib N] [OUT]
 #
 # OUT defaults to build/sd.img. The image has an MBR with one FAT32 partition
 # (like a real card). Its VBR carries the two strings Canon's boot code looks
@@ -18,6 +18,7 @@ AUTOEXEC=$ROOT/build/qemu/AUTOEXEC.BIN
 OUT=$ROOT/build/sd.img
 SAFE=0
 RECIPES=()
+DCIM_JPEG=
 SIZE_MIB=512   # power of two: qemu's SD model wants that
 START=2048     # first partition sector, like a card formatted by a PC
 
@@ -28,8 +29,9 @@ while [ $# -gt 0 ]; do
         --autoexec) AUTOEXEC=${2:?}; shift 2 ;;
         --safe)     SAFE=1; shift ;;
         --recipes)  RECIPES+=("${2:?}"); shift 2 ;;
+        --dcim-jpeg) DCIM_JPEG=${2:?}; shift 2 ;;
         --size-mib) SIZE_MIB=${2:?}; shift 2 ;;
-        -h|--help)  sed -n '2,13p' "$0"; exit 0 ;;
+        -h|--help)  sed -n '2,14p' "$0"; exit 0 ;;
         -*)         die "unknown option: $1" ;;
         *)          OUT=$1; shift ;;
     esac
@@ -59,6 +61,11 @@ done
 
 python3 -I "$TOOLS/fatimg.py" put   "$TMP" "$AUTOEXEC" /AUTOEXEC.BIN
 python3 -I "$TOOLS/fatimg.py" mkdir "$TMP" /DCIM
+if [ -n "$DCIM_JPEG" ]; then      # one Canon-style photo for the develop hook test (never a real card)
+    [ -f "$DCIM_JPEG" ] || die "no such file: $DCIM_JPEG"
+    python3 -I "$TOOLS/fatimg.py" mkdir "$TMP" /DCIM/100CANON
+    python3 -I "$TOOLS/fatimg.py" put "$TMP" "$DCIM_JPEG" /DCIM/100CANON/IMG_0001.JPG
+fi
 if [ "$SAFE" = 1 ]; then
     python3 -I "$TOOLS/fatimg.py" mkdir "$TMP" /T3IFILM
     : > "$TMP.safe"

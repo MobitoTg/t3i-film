@@ -4,7 +4,7 @@
 #   make qemu-build   build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (hangs real cameras!)
 #   make qemu-build QEMU_DISPLAY_ON=y   same, but the display always counts as on (idle-screen proof runs)
 #   make qemu-build QEMU_SELFTEST=y      same, plus the M3 emulator proof run: apply every sample recipe, restore, dump to LOG.TXT
-#   make sd-image     build/sd.img (emulator card with the qemu build, with the sample recipes); sd-image-safe adds T3IFILM/SAFE
+#   make sd-image     build/sd.img (emulator card with the qemu build, with the sample recipes; DCIM_JPEG=file.jpg adds it as DCIM/100CANON/IMG_0001.JPG); sd-image-safe adds T3IFILM/SAFE
 #   make test         host unit tests + lint self-test + lint on the camera build
 #   make jpeg-tool    build/host/t3i-jpeg: host CLI for the coefficient-domain JPEG codec (roundtrip, grain)
 #   make qemu-image   build the qemu-eos Docker image (slow, once)
@@ -146,7 +146,7 @@ qemu-build:
 	$(MAKE) BUILD=build/qemu CONFIG_QEMU=y
 
 sd-image: qemu-build
-	tools/make-sd-image.sh --recipes samples/RECIPES --recipes tests/fixtures/RECIPES build/sd.img
+	tools/make-sd-image.sh --recipes samples/RECIPES --recipes tests/fixtures/RECIPES $(if $(DCIM_JPEG),--dcim-jpeg $(DCIM_JPEG)) build/sd.img
 
 sd-image-safe: qemu-build
 	tools/make-sd-image.sh --safe --recipes samples/RECIPES build/sd-safe.img
