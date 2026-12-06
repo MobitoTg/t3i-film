@@ -7,8 +7,6 @@
 #include "dryos.h"
 #include "bmp.h"
 #include "vram.h"
-#include "font_direct.h"
-#include "disp_direct.h"
 #include "plat.h"
 #include "vram_map.h"
 #include "fio_append.h"
@@ -95,43 +93,6 @@ int plat_log_append(const char *path, const char *line)
 int plat_screen_ready(void)
 {
     return bmp_vram_info[1].vram2 != NULL;
-}
-
-/* Used by font_draw (vendor/ml/src/font_direct.c). Coordinates are visible-window pixels
- * (see vram_map.h: vram2 already points at the visible origin). */
-static uint8_t *text_buf;   /* set while plat_text_to runs: font_draw then writes there instead of VRAM */
-
-void disp_set_pixel(uint32_t x, uint32_t y, uint32_t color)
-{
-    if (text_buf) {
-        if (x < PLAT_SCREEN_W && y < PLAT_SCREEN_H)
-            text_buf[x + y * PLAT_SCREEN_W] = color;
-        return;
-    }
-    uint8_t *bmp = bmp_vram_info[1].vram2;
-    if (bmp && x < PLAT_VIS_W && y < PLAT_VIS_H)
-        bmp[plat_vram_index(x, y)] = color;
-}
-
-void plat_text(int x, int y, int color, int scale, const char *text)
-{
-    if (!plat_screen_ready() || x < 0 || y < 0)
-        return;
-    /* The 8x8 glyph cell: refuse text that would leave the 720x480 window. */
-    int w = strlen(text) * FONTW * scale, h = FONTH * scale;
-    if (x + w > 720 || y + h > 480)
-        return;
-    font_draw(x, y, color, scale, (char *)text);
-}
-
-void plat_text_to(unsigned char *buf, int x, int y, int color, int scale, const char *text)
-{
-    int w = strlen(text) * FONTW * scale, h = FONTH * scale;
-    if (!buf || x < 0 || y < 0 || x + w > PLAT_SCREEN_W || y + h > PLAT_SCREEN_H)
-        return;
-    text_buf = buf;
-    font_draw(x, y, color, scale, (char *)text);
-    text_buf = NULL;
 }
 
 void *plat_alloc(unsigned size)

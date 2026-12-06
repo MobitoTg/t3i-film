@@ -8,7 +8,7 @@ static int alloc_ok = 1, blits, saves, restores;
 static int has_boot, has_safe, ticks, mkdirs, texts, logs, screen_up, logs_gui;
 static char last_log[128], last_text[64], gui_log[8][64];
 
-static int draw_at[64];  /* value of ticks at each plat_text call */
+static int draw_at[64];  /* value of ticks at each text draw */
 static int gui_state, gui_mode, display_on = 1, props_started, prop_delivered = 1;
 static void (*on_sleep)(int tick);
 void plat_sleep(int ms) { (void)ms; ticks++; if (on_sleep) on_sleep(ticks); }
@@ -49,12 +49,15 @@ void plat_canon_bmp_suppress(int on) { suppress_on = on; if (on) suppress_calls+
 int plat_canon_bmp_suppressed(void) { return suppress_on; }
 static int (*button_cb)(int);
 void plat_on_button(int (*cb)(int)) { button_cb = cb; }
-void plat_text_to(unsigned char *b, int x, int y, int c, int s, const char *t)
+/* The app draws text through gfx.c (tested on its own in test_gfx.c); here we only record calls. */
+const struct tf_font tf_font_title = { 39, 31, 0, 0 }, tf_font_body = { 28, 22, 0, 0 }, tf_font_small = { 20, 16, 0, 0 };
+int tf_draw_text(const struct tf_surface *s, const struct tf_font *f, int x, int y, const char *t, const struct tf_ramp *r)
 {
-    (void)b; (void)x; (void)y; (void)c; (void)s;
+    (void)s; (void)f; (void)x; (void)y; (void)r;
     if (texts < 64) draw_at[texts] = ticks;
     texts++;
     snprintf(last_text, sizeof last_text, "%s", t);
+    return (int)strlen(t) * 8;
 }
 
 void plat_props_start(void) { props_started++; }

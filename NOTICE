@@ -23,6 +23,12 @@ Magic Lantern (https://github.com/reticulatedpines/magiclantern_simplified)
   Makefile              The build steps mirror ML's platform/Makefile and
                         Makefile.globals (compiler flags, link order, xor_chk).
 
+Inter (https://github.com/rsms/inter, release v4.0, extras/ttf/Inter-SemiBold.ttf)
+  License: SIL Open Font License 1.1 (vendor/fonts/Inter-OFL.txt). Copyright 2016
+  The Inter Project Authors. Used only at build time: tools/mkfont.py rasterizes it
+  into src/app/font_data.c (bitmaps embedded in AUTOEXEC.BIN; the font file itself is
+  never shipped to the camera). Swap the typeface with `make fonts FONT=... FONT_SIZES=...`.
+
 qemu-eos (https://github.com/reticulatedpines/qemu-eos), branch qemu-eos-v4.2.1,
   is not included. tools/qemu/Dockerfile downloads and builds it inside a
   container. License: GPLv2 (QEMU).

@@ -30,6 +30,12 @@ HOST_CC ?= gcc
 LIBGCC := $(shell $(CC) -march=$(PLATFORM_ARCH) -print-libgcc-file-name)
 LIBC   := $(shell $(CC) -march=$(PLATFORM_ARCH) -print-file-name=libc.a)
 
+# Typeface for the on-camera bitmap fonts (tools/mkfont.py, run by `make fonts`). Swap FONT / FONT_SIZES
+# (name:pixels,...) to change the look without touching code; font_data.c is committed.
+FONT       ?= vendor/fonts/Inter-SemiBold.ttf
+FONT_SIZES ?= title:32,body:22,small:16
+PYTHON     ?= build/venv/bin/python
+
 GIT_ID  := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
 
 # Compiler flags as in ML's Makefile.globals + platform/Makefile, with FATAL_WARNINGS=y.
@@ -58,7 +64,7 @@ VENDOR_CFLAGS := -Wno-error=unused-but-set-variable
 
 # --- payload ("magiclantern" in ML terms): relocated to RESTARTSTART, runs inside DryOS ---
 # entry.o must be first so copy_and_restart is the first code.
-PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o font_direct.o plat_boot.o plat_gui.o main.o ui.o)
+PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o plat_gui.o main.o ui.o gfx.o font_data.o)
 # --- loader (autoexec.bin at AUTOEXEC_BASE): checks fw signature, copies payload ---
 # footer.o must be last so xor_chk finds the footer at the end.
 LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cache.o)
@@ -66,7 +72,7 @@ LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cach
 LINT_INPUTS = $(PLATFORM_DIR)/stubs.S $(PAYLOAD_OBJS) $(LOADER_OBJS) $(BUILD)/footer.o \
               $(BUILD)/magiclantern $(BUILD)/autoexec $(BUILD)/AUTOEXEC.BIN
 
-.PHONY: all lint qemu-build sd-image sd-image-safe test test-host test-lint qemu-image qemu-help clean
+.PHONY: fonts preview all lint qemu-build sd-image sd-image-safe test test-host test-lint qemu-image qemu-help clean
 .DELETE_ON_ERROR:
 
 all: $(BUILD)/lint.ok
@@ -137,6 +143,19 @@ sd-image: qemu-build
 
 sd-image-safe: qemu-build
 	tools/make-sd-image.sh --safe build/sd-safe.img
+
+# --- fonts and the menu preview (host only) ---
+# Needs Pillow: python3 -m venv build/venv && build/venv/bin/pip install pillow
+fonts:
+	$(PYTHON) tools/mkfont.py --font $(FONT) --sizes $(FONT_SIZES) --out src/app/font_data.c
+
+# Renders the real menu code on the host and writes build/menu-preview.png (Canon palette approximated).
+preview:
+	@mkdir -p build/host
+	$(HOST_CC) -std=gnu99 -O1 -Wall -Wextra -Werror -DVERSION=\"$(GIT_ID)\" -Isrc/plat -Isrc/app -o build/host/menu-preview tools/menu-preview.c
+	build/host/menu-preview build/menu-preview.ppm
+	$(PYTHON) -c "from PIL import Image; Image.open('build/menu-preview.ppm').save('build/menu-preview.png')"
+	@echo build/menu-preview.png
 
 # --- tests ---
 test: test-host test-lint all

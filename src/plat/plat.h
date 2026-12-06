@@ -43,9 +43,6 @@ int plat_log_append(const char *path, const char *line);
 /* 1 once Canon's bitmap VRAM exists. */
 int plat_screen_ready(void);
 
-/* Draw text with the built-in 8x8 font, enlarged by an integer scale. */
-void plat_text(int x, int y, int color, int scale, const char *text);
-
 /* --- What Canon's GUI is showing (architecture §4.3). Values are Magic Lantern's, 600D. --- */
 
 /* Property IDs plat_prop_get can answer: only these are watched (the 600D has no
@@ -78,9 +75,6 @@ int plat_display_on(void);
 
 /* Canon heap memory, or NULL. Never freed (we keep it for the whole session). Call from our own task. */
 void *plat_alloc(unsigned size);
-
-/* plat_text, but into a 720x480 off-screen buffer instead of Canon's VRAM. */
-void plat_text_to(unsigned char *buf, int x, int y, int color, int scale, const char *text);
 
 /* Copy the w*h rectangle at (x,y) from a 720x480 buffer into Canon's bitmap VRAM, clipped to the
  * visible window. With skip_zero, buffer pixels of 0 (not drawn) leave Canon's pixel alone. */

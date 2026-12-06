@@ -532,7 +532,7 @@ Size scale for this project. Firmware work on real hardware is slower than app w
 - **Translucency:** only the semi-transparent level exists, with no fine alpha. Over live view, panels are either opaque, semi-transparent black, or absent.
 
 ### Type
-- **Canon's ROM font is Canon's design**, which would look stock. We ship our own **bitmap fonts**, rasterized on the PC at build time from licensed OTF/TTF files (OFL recommended).
+- **Canon's ROM font is Canon's design**, which would look stock. We ship our own **bitmap fonts**, rasterized on the PC at build time from licensed OTF/TTF files (OFL recommended). Implemented in M2 slice 4: Inter SemiBold (OFL 1.1, `vendor/fonts/`) at three sizes, title 32 px (39 px line), body 22 px (28 px line), small 16 px (20 px line); `tools/mkfont.py` writes `src/app/font_data.c` (committed; `make fonts` regenerates it, `FONT`/`FONT_SIZES` pick another typeface), `gfx.c` draws it into the off-screen buffer. Glyphs are 2-bit coverage with proportional whole-pixel advances and no kerning; the menu uses Canon's grey indices (51, 65 and white) only over black, and the overlay and highlighted row are 1-bit. ML's 8x8 font is no longer linked into the payload.
 - There is no runtime font rendering and no TrueType on camera. Each size is a separate bitmap set; budget **3 sizes**.
 - **Anti-aliasing** is possible only as 1-2 grey intermediate pixels baked for a *known* background color. Over live view, text is aliased (1-bit). Design glyphs that look intentional at 1-bit; pixel or engraved styles suit this.
 

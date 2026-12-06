@@ -8,6 +8,7 @@
 #include "main.h"
 #include "ui.h"
 #include "plat.h"
+#include "font.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -20,13 +21,16 @@
 /* Full-screen placeholder menu: three dummy rows, one selected. */
 #define N_ROWS     3
 #define ROW_X      40
-#define ROW_Y0     150
+#define ROW_Y0     120
 #define ROW_STEP   60
 #define ROW_H      48
 #define ROW_W      (PLAT_SCREEN_W - 2 * ROW_X)
 static const char *const row_text[N_ROWS] = { "First row", "Second row", "Third row" };
 
-#define FONT_CELL 8
+/* Text colours (Canon palette indices). Anti-aliased greys only where the background is known (black). */
+static const struct tf_ramp ramp_on_black = TF_RAMP_WHITE_ON_BLACK;
+static const struct tf_ramp ramp_white = TF_RAMP_SOLID(PLAT_COLOR_WHITE);   /* 1-bit, over Canon's screens */
+static const struct tf_ramp ramp_black = TF_RAMP_SOLID(PLAT_COLOR_BLACK);   /* 1-bit, on the highlight */
 
 static unsigned char *fb;      /* 720x480, 0 = not drawn */
 static unsigned char *under;   /* Canon's whole screen as it was when we opened */
@@ -148,13 +152,11 @@ static void fb_rect(int x, int y, int w, int h, int color)
     dirty(x, y, w, h);
 }
 
-static void fb_text(int x, int y, int color, int scale, const char *s)
+static void fb_text(int x, int y, const struct tf_font *f, const struct tf_ramp *ramp, const char *s)
 {
-    int n = 0;
-    while (s[n])
-        n++;
-    plat_text_to(fb, x, y, color, scale, s);
-    dirty(x, y, n * FONT_CELL * scale, FONT_CELL * scale);
+    struct tf_surface surf = { fb, PLAT_SCREEN_W, PLAT_SCREEN_H };
+    int w = tf_draw_text(&surf, f, x, y, s, ramp);
+    dirty(x - 2, y, w + 4, f->height);      /* glyph ink can reach a pixel or two past the pen */
 }
 
 static void fb_flush(void)
@@ -168,7 +170,7 @@ void tf_ui_overlay(const char *text)
 {
     if (!fb)
         return;
-    fb_text(24, 24, PLAT_COLOR_WHITE, 3, text);
+    fb_text(24, 24, &tf_font_body, &ramp_white, text);
     fb_flush();
 }
 
@@ -177,7 +179,8 @@ static void draw_rows(void)
     for (int i = 0; i < N_ROWS; i++) {
         int y = ROW_Y0 + i * ROW_STEP, on = i == sel;
         fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
-        fb_text(ROW_X + 16, y + 12, on ? PLAT_COLOR_BLACK : PLAT_COLOR_WHITE, 3, row_text[i]);
+        fb_text(ROW_X + 16, y + (ROW_H - tf_font_body.height) / 2, &tf_font_body,
+                on ? &ramp_black : &ramp_on_black, row_text[i]);
     }
     drawn_sel = sel;
 }
@@ -185,10 +188,10 @@ static void draw_rows(void)
 static void draw_screen(void)
 {
     fb_rect(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H, PLAT_COLOR_BLACK);
-    fb_text(ROW_X, 30, PLAT_COLOR_WHITE, 5, "t3i-film");
-    fb_text(ROW_X, 90, PLAT_COLOR_WHITE, 2, VERSION);
+    fb_text(ROW_X, 24, &tf_font_title, &ramp_on_black, "t3i-film");
+    fb_text(ROW_X, 70, &tf_font_small, &ramp_on_black, VERSION);
     draw_rows();
-    fb_text(ROW_X, 420, PLAT_COLOR_WHITE, 2, "Up/Down: move  TRASH: close");
+    fb_text(ROW_X, 428, &tf_font_small, &ramp_on_black, "Up/Down: move   TRASH: close");
     fb_flush();
 }
 
