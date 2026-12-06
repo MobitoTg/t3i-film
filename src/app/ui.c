@@ -16,24 +16,28 @@
 #define LOG_EVENT_MAX   64     /* button/UI lines per boot, so LOG.TXT stays bounded */
 #define REFRESH_TICKS   5      /* Canon repaints now and then: redraw the panel every 500 ms */
 
-/* Placeholder panel: centred, small enough to keep a save-under copy cheap (115 KB). */
-#define PANEL_W 480
-#define PANEL_H 240
-#define PANEL_X ((PLAT_SCREEN_W - PANEL_W) / 2)
-#define PANEL_Y ((PLAT_SCREEN_H - PANEL_H) / 2)
+/* Full-screen placeholder menu: three dummy rows, one selected. */
+#define N_ROWS     3
+#define ROW_X      40
+#define ROW_Y0     150
+#define ROW_STEP   60
+#define ROW_H      48
+#define ROW_W      (PLAT_SCREEN_W - 2 * ROW_X)
+static const char *const row_text[N_ROWS] = { "First row", "Second row", "Third row" };
 
 #define FONT_CELL 8
 
 static unsigned char *fb;      /* 720x480, 0 = not drawn */
-static unsigned char *under;   /* Canon's pixels beneath the panel */
+static unsigned char *under;   /* Canon's whole screen as it was when we opened */
 static int dx0, dy0, dx1, dy1; /* dirty rectangle (empty when dx1 <= dx0) */
 
 static volatile int ui_open;       /* wanted state, set from the gui task */
+static volatile int sel;           /* highlighted row, moved from the gui task */
 static volatile int restore_ok;    /* closing under Canon's own steam must not paint old pixels back */
-static int panel_drawn, since;
+static int panel_drawn, since, drawn_sel, suppressed;
 
 /* --- button events: single producer (gui task), single consumer (tf_ui task) --- */
-enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_MENU_CLOSE, EV_PASS, EV_CANON_CLOSE };
+enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_MENU_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW };
 struct ev { int kind, gs, gm, on; };
 #define RING 16
 static struct ev ring[RING];
@@ -59,9 +63,33 @@ static void canon_state(int *gs, int *gm, int *on)
 
 int tf_ui_button(int code)
 {
+    int gs, gm, on;
+    if (code == PLAT_BTN_UP || code == PLAT_BTN_UP_R || code == PLAT_BTN_DOWN || code == PLAT_BTN_DOWN_R) {
+        if (!ui_open)
+            return 0;                   /* arrows are Canon's unless our menu is up */
+        canon_state(&gs, &gm, &on);
+        if (!tf_should_draw(gs, gm, on))
+            return 0;                   /* Canon owns the screen; the tick closes us */
+        if (code == PLAT_BTN_UP || code == PLAT_BTN_DOWN) {
+            int d = code == PLAT_BTN_UP ? -1 : 1, n = sel + d;
+            if (n >= 0 && n < N_ROWS)
+                sel = n;
+            push(EV_ARROW, sel, d, 0);
+        }
+        return 1;                       /* press and release both: Canon never sees half a key */
+    }
+    if (code == PLAT_BTN_PLAY && ui_open) {
+        /* Canon is about to draw playback: let it draw now, not 100 ms from now. The tick
+         * finishes the close (log, no restore: playback is Canon's screen). */
+        ui_open = 0;
+        restore_ok = 0;
+        plat_canon_bmp_suppress(0);
+        canon_state(&gs, &gm, &on);
+        push(EV_CANON_CLOSE, gs, gm, on);
+        return 0;
+    }
     if (code != PLAT_BTN_TRASH && code != PLAT_BTN_MENU)
         return 0;                       /* everything else is not ours: includes the shutter */
-    int gs, gm, on;
     canon_state(&gs, &gm, &on);
     int ours = tf_should_draw(gs, gm, on);
 
@@ -72,8 +100,9 @@ int tf_ui_button(int code)
             push(ours ? EV_TRASH_CLOSE : EV_CANON_CLOSE, gs, gm, on);
             return ours;
         }
-        if (ours) {
+        if (ours && under) {
             restore_ok = 1;
+            sel = 0;
             ui_open = 1;
             push(EV_OPEN, gs, gm, on);
             return 1;
@@ -133,26 +162,36 @@ void tf_ui_overlay(const char *text)
     fb_flush();
 }
 
-static void draw_panel(void)
+static void draw_rows(void)
 {
-    fb_rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, PLAT_COLOR_WHITE);
-    fb_rect(PANEL_X + 4, PANEL_Y + 4, PANEL_W - 8, PANEL_H - 8, PLAT_COLOR_BLACK);
-    fb_text(PANEL_X + 40, PANEL_Y + 40, PLAT_COLOR_WHITE, 5, "t3i-film");
-    fb_text(PANEL_X + 40, PANEL_Y + 110, PLAT_COLOR_WHITE, 2, VERSION);
-    fb_text(PANEL_X + 40, PANEL_Y + 180, PLAT_COLOR_WHITE, 2, "TRASH or MENU: close");
+    for (int i = 0; i < N_ROWS; i++) {
+        int y = ROW_Y0 + i * ROW_STEP, on = i == sel;
+        fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
+        fb_text(ROW_X + 16, y + 12, on ? PLAT_COLOR_BLACK : PLAT_COLOR_WHITE, 3, row_text[i]);
+    }
+    drawn_sel = sel;
+}
+
+static void draw_screen(void)
+{
+    fb_rect(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H, PLAT_COLOR_BLACK);
+    fb_text(ROW_X, 30, PLAT_COLOR_WHITE, 5, "t3i-film");
+    fb_text(ROW_X, 90, PLAT_COLOR_WHITE, 2, VERSION);
+    draw_rows();
+    fb_text(ROW_X, 420, PLAT_COLOR_WHITE, 2, "Up/Down: move  TRASH or MENU: close");
     fb_flush();
 }
 
 int tf_ui_init(void)
 {
     fb = plat_alloc(PLAT_SCREEN_W * PLAT_SCREEN_H);
-    under = plat_alloc(PANEL_W * PANEL_H);
-    if (!fb || !under) {
-        fb = under = 0;
+    if (!fb)
         return 0;
-    }
     for (int i = 0; i < PLAT_SCREEN_W * PLAT_SCREEN_H; i++)
         fb[i] = 0;
+    under = plat_alloc(PLAT_SCREEN_W * PLAT_SCREEN_H);
+    if (!under)
+        return 0;                       /* overlay still works; the menu never opens, buttons all pass */
     plat_on_button(tf_ui_button);
     return 1;
 }
@@ -214,6 +253,13 @@ static void drain_log(void)
         case EV_MENU_CLOSE:   log_line("menu consume (close)", &e); break;
         case EV_PASS:         log_line("trash pass", &e); break;
         case EV_CANON_CLOSE:  log_line("button pass, canon owns screen", &e); break;
+        case EV_ARROW: {
+            char l[40];
+            char *p = tf_put_str(l, e.gm < 0 ? "arrow up row=" : "arrow down row=");
+            tf_put_int(p, e.gs);
+            log_line(l, 0);
+            break;
+        }
         }
     }
 }
@@ -231,20 +277,32 @@ void tf_ui_tick(int gs, int gm, int on)
 
     if (ui_open) {
         if (!panel_drawn) {
-            plat_bmp_save(under, PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
-            draw_panel();
+            plat_bmp_save(under, 0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
+            plat_canon_bmp_suppress(1);
+            suppressed = 1;
+            log_line("canon drawing suppressed", 0);
+            draw_screen();
             panel_drawn = 1;
             since = 0;
             log_line("ui open", 0);
+        } else if (sel != drawn_sel) {
+            draw_rows();
+            fb_flush();
         } else if (++since >= REFRESH_TICKS) {
-            draw_panel();
+            dirty(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
+            fb_flush();
             since = 0;
         }
     } else if (panel_drawn) {
         if (restore_ok)
-            plat_bmp_restore(under, PANEL_X, PANEL_Y, PANEL_W, PANEL_H);
-        fb_rect(PANEL_X, PANEL_Y, PANEL_W, PANEL_H, 0);
-        dx0 = dy0 = dx1 = dy1 = 0;      /* nothing to flush: that was only to clear the buffer */
+            plat_bmp_restore(under, 0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
+        plat_canon_bmp_suppress(0);
+        if (suppressed)
+            log_line("canon drawing restored", 0);
+        suppressed = 0;
+        for (int i = 0; i < PLAT_SCREEN_W * PLAT_SCREEN_H; i++)
+            fb[i] = 0;
+        dx0 = dy0 = dx1 = dy1 = 0;
         panel_drawn = 0;
         log_line(restore_ok ? "ui close" : "ui close (canon took the screen)", 0);
     }

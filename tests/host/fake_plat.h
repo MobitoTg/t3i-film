@@ -1,6 +1,7 @@
 /* Fake plat layer for the app tests: a tiny card, a call log, and a scriptable Canon GUI.
  * Include after main.c. The GUI starts idle with the display on; set on_sleep to change it
  * (it runs at every plat_sleep, i.e. once per 100 ms tick). */
+static int suppress_on, suppress_calls, unsuppress_calls;
 static int nui;
 static char ui_log[16][96];
 static int alloc_ok = 1, blits, saves, restores;
@@ -29,7 +30,7 @@ int plat_log_append(const char *p, const char *l)
         logs_gui++;
         return 0;
     }
-    if (!strncmp(l, "trash", 5) || !strncmp(l, "menu", 4) || !strncmp(l, "ui ", 3) || !strncmp(l, "button", 6)) {
+    if (!strncmp(l, "trash", 5) || !strncmp(l, "menu", 4) || !strncmp(l, "ui ", 3) || !strncmp(l, "button", 6) || !strncmp(l, "canon", 5) || !strncmp(l, "arrow", 5)) {
         if (nui < 16) snprintf(ui_log[nui], 96, "%s", l);
         nui++;
         return 0;
@@ -44,6 +45,8 @@ void *plat_alloc(unsigned n) { (void)n; return alloc_ok ? (void *)fake_fb : 0; }
 void plat_bmp_blit(const unsigned char *s, int x, int y, int w, int h, int z) { (void)s; (void)x; (void)y; (void)w; (void)h; (void)z; blits++; }
 void plat_bmp_save(unsigned char *d, int x, int y, int w, int h) { (void)d; (void)x; (void)y; (void)w; (void)h; saves++; }
 void plat_bmp_restore(const unsigned char *s, int x, int y, int w, int h) { (void)s; (void)x; (void)y; (void)w; (void)h; restores++; }
+void plat_canon_bmp_suppress(int on) { suppress_on = on; if (on) suppress_calls++; else unsuppress_calls++; }
+int plat_canon_bmp_suppressed(void) { return suppress_on; }
 static int (*button_cb)(int);
 void plat_on_button(int (*cb)(int)) { button_cb = cb; }
 void plat_text_to(unsigned char *b, int x, int y, int c, int s, const char *t)

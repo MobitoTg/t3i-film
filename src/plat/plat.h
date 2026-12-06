@@ -38,6 +38,7 @@ int plat_log_append(const char *path, const char *line);
 /* --- Screen. Coordinates are in the visible 720x480 area. --- */
 #define PLAT_COLOR_WHITE 1
 #define PLAT_COLOR_BLACK 2
+#define PLAT_COLOR_CYAN  5   /* Canon palette index (ML COLOR_CYAN); the only highlight colour so far */
 
 /* 1 once Canon's bitmap VRAM exists. */
 int plat_screen_ready(void);
@@ -91,6 +92,11 @@ void plat_bmp_restore(const unsigned char *src, int x, int y, int w, int h);
 
 /* --- Buttons. --- */
 #define PLAT_BTN_MENU  6     /* BGMT_MENU */
+#define PLAT_BTN_PLAY  0xB   /* BGMT_PLAY */
+#define PLAT_BTN_UP    0x27  /* BGMT_PRESS_UP, released by 0x28 */
+#define PLAT_BTN_UP_R  0x28
+#define PLAT_BTN_DOWN  0x29  /* BGMT_PRESS_DOWN, released by 0x2A */
+#define PLAT_BTN_DOWN_R 0x2A
 #define PLAT_BTN_TRASH 0xD   /* BGMT_TRASH: one event per press, no release event on the 600D */
 
 /* Button hook. cb(code) runs in Canon's gui_main_task for every button event, BEFORE Canon
@@ -98,6 +104,15 @@ void plat_bmp_restore(const unsigned char *src, int x, int y, int w, int h);
  * the event (Canon never sees it) or 0 to pass it on untouched. Set once; NULL (the default)
  * passes everything. */
 void plat_on_button(int (*cb)(int code));
+
+/* Stop Canon drawing into its bitmap VRAM (on=1) or let it draw again (on=0): ML's
+ * canon_gui_disable_front_buffer / enable_front_buffer, which set and clear Canon's
+ * WINSYS_BMP_DIRTY_BIT_NEG flag (RAM 0xADAC on the 600D). A plain int write, safe from any task,
+ * and idempotent. Always pair every on=1 with an on=0, or Canon's own screens stay frozen. */
+void plat_canon_bmp_suppress(int on);
+
+/* 1 while suppressed. */
+int plat_canon_bmp_suppressed(void);
 
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);

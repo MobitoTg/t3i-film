@@ -87,6 +87,17 @@ int plat_display_on(void)
     return s != NULL && s->current_state != 0;
 }
 
+/* Canon's "front buffer" flag, exactly as ML's dialog_test.c does it (without ML's BMP lock). */
+void plat_canon_bmp_suppress(int on)
+{
+    WINSYS_BMP_DIRTY_BIT_NEG = on ? 1 : 0;
+}
+
+int plat_canon_bmp_suppressed(void)
+{
+    return WINSYS_BMP_DIRTY_BIT_NEG != 0;
+}
+
 /* --- Button hook -------------------------------------------------------------------------
  * Same mechanism as ML's gui.c / init.c: a task-dispatch hook swaps the entry point of Canon's
  * gui_main_task for our copy of its loop, which offers every button event (type 0) to the app

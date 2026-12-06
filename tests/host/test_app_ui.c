@@ -17,7 +17,7 @@ static void reset(void)
     ticks = mkdirs = texts = logs = logs_gui = led_on_count = led_state = props_started = 0;
     gui_state = gui_mode = 0; display_on = 1; on_sleep = 0; prop_delivered = 1;
     last_log[0] = last_text[0] = 0;
-    nui = blits = saves = restores = 0; alloc_ok = 1; button_cb = 0;
+    nui = blits = saves = restores = 0; suppress_on = suppress_calls = unsuppress_calls = 0; sel = 0; alloc_ok = 1; button_cb = 0;
     fb = under = 0; ui_open = panel_drawn = 0; head = tail = 0; logged = 0;
     dx0 = dy0 = dx1 = dy1 = 0;
     CHECK(tf_ui_init());
@@ -36,7 +36,9 @@ static void opens_and_consumes_on_idle_screen(void)
     CHECK_EQ(saves, 1);
     CHECK(blits >= 1);
     CHECK(!strncmp(ui_log[0], "trash consume (open) state=0 mode=0 display=1", 45));
-    CHECK(!strcmp(ui_log[1], "ui open"));
+    CHECK(!strcmp(ui_log[1], "canon drawing suppressed"));
+    CHECK(!strcmp(ui_log[2], "ui open"));
+    CHECK(suppress_on);                        /* Canon's drawing is off while we are up */
 }
 
 /* Canon's own screens: Trash must reach Canon (erase in playback), nothing opens. */
@@ -66,8 +68,10 @@ static void trash_again_closes_and_restores(void)
     CHECK(!tf_ui_is_open());
     tick();
     CHECK_EQ(restores, 1);
-    CHECK(!strncmp(ui_log[2], "trash consume (close)", 21));
-    CHECK(!strcmp(ui_log[3], "ui close"));
+    CHECK(!strncmp(ui_log[3], "trash consume (close)", 21));
+    CHECK(!strcmp(ui_log[4], "canon drawing restored"));
+    CHECK(!strcmp(ui_log[5], "ui close"));
+    CHECK(!suppress_on);
     CHECK_EQ(button_cb(TRASH), 1);             /* and it opens again */
     CHECK(tf_ui_is_open());
 }
@@ -81,12 +85,13 @@ static void menu_closes_only_when_open(void)
     CHECK_EQ(button_cb(MENU), 1);
     tick();
     CHECK_EQ(restores, 1);
-    CHECK(!strncmp(ui_log[2], "menu consume (close)", 20));
+    CHECK(!strncmp(ui_log[3], "menu consume (close)", 20));
+    CHECK(!suppress_on);
 }
 
 static void other_buttons_are_never_consumed(void)
 {
-    int codes[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 0xB, 0x13, 0x1C, 0x1D, 0x23, 0x24, 0x27, 0x29, 0x33, 0x48, 0xE, 0x10 };
+    int codes[] = { 0, 1, 2, 3, 4, 5, 7, 8, 9, 0x13, 0x1C, 0x1D, 0x23, 0x24, 0x33, 0x48, 0xE, 0x10 };
     reset();
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; i++)
         CHECK_EQ(button_cb(codes[i]), 0);
@@ -105,7 +110,9 @@ static void canon_taking_the_screen_closes_without_painting_back(void)
     CHECK(!tf_ui_is_open());
     CHECK_EQ(restores, 0);
     CHECK_EQ(button_cb(TRASH), 0);             /* Canon's erase works */
-    CHECK(!strcmp(ui_log[2], "ui close (canon took the screen)"));
+    CHECK(!strcmp(ui_log[3], "canon drawing restored"));
+    CHECK(!strcmp(ui_log[4], "ui close (canon took the screen)"));
+    CHECK(!suppress_on);
 }
 
 static void trash_racing_a_canon_screen_passes(void)
@@ -144,6 +151,76 @@ static void panel_redraws_every_500ms_while_open(void)
     for (int i = 0; i < 11; i++) tick();
     CHECK_EQ(saves, 1);
     CHECK_EQ(blits, 3);                        /* open + 2 refreshes */
+    CHECK_EQ(suppress_calls, 1);               /* suppressed once, not on every refresh */
+}
+
+static void arrows_are_consumed_only_while_open_and_move_the_row(void)
+{
+    int up[] = { PLAT_BTN_UP, PLAT_BTN_UP_R, PLAT_BTN_DOWN, PLAT_BTN_DOWN_R };
+    reset();
+    for (int i = 0; i < 4; i++)
+        CHECK_EQ(button_cb(up[i]), 0);         /* closed: Canon's */
+    CHECK_EQ(nui, 0);
+    button_cb(TRASH); tick();
+    CHECK_EQ(sel, 0);
+    CHECK_EQ(button_cb(PLAT_BTN_UP), 1);       /* press and release both consumed */
+    CHECK_EQ(button_cb(PLAT_BTN_UP_R), 1);
+    CHECK_EQ(sel, 0);                          /* clamped at the top */
+    CHECK_EQ(button_cb(PLAT_BTN_DOWN), 1);
+    CHECK_EQ(button_cb(PLAT_BTN_DOWN_R), 1);
+    CHECK_EQ(sel, 1);
+    button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN);
+    CHECK_EQ(sel, 2);                          /* clamped at the bottom */
+    int b = blits;
+    tick();
+    CHECK(blits > b);                          /* the highlight was redrawn */
+    CHECK(!strcmp(ui_log[3], "arrow up row=0"));
+    CHECK(!strcmp(ui_log[4], "arrow down row=1"));
+    CHECK_EQ(button_cb(0x27 + 100), 0);        /* other keys still pass */
+    CHECK_EQ(button_cb(2), 0);                 /* left */
+    CHECK_EQ(button_cb(3), 0);                 /* right */
+    button_cb(TRASH); tick();                  /* closed again: arrows are Canon's, and reopening starts on row 0 */
+    CHECK_EQ(button_cb(PLAT_BTN_DOWN), 0);
+    button_cb(TRASH);
+    CHECK_EQ(sel, 0);
+}
+
+static void arrows_pass_when_canon_owns_the_screen(void)
+{
+    reset();
+    button_cb(TRASH); tick();
+    canon(1, 2, 1);                            /* MENU came up under us */
+    CHECK_EQ(button_cb(PLAT_BTN_DOWN), 0);
+    CHECK_EQ(sel, 0);
+}
+
+/* Suppress and restore always pair, whichever way we close. */
+static void suppress_pairs_with_restore_on_every_close_path(void)
+{
+    for (int path = 0; path < 5; path++) {
+        reset();
+        button_cb(TRASH); tick();
+        CHECK(suppress_on);
+        if (path == 0) button_cb(TRASH);
+        if (path == 1) button_cb(MENU);
+        if (path == 2) canon(1, 1, 1);         /* PLAY, seen by the tick */
+        if (path == 3) canon(0, 0, 0);         /* display off */
+        if (path == 4) { CHECK_EQ(button_cb(PLAT_BTN_PLAY), 0); CHECK(!suppress_on); }  /* handler lets Canon draw at once */
+        tick();
+        CHECK(!suppress_on);
+        CHECK_EQ(suppress_calls, 1);
+        CHECK(unsuppress_calls >= 1);
+        CHECK_EQ(restores, path <= 1 ? 1 : 0); /* only our own close paints Canon's old screen back */
+    }
+}
+
+static void no_suppression_without_opening(void)
+{
+    reset();
+    canon(1, 1, 1);
+    button_cb(TRASH); tick();
+    CHECK_EQ(suppress_calls, 0);
+    CHECK_EQ(unsuppress_calls, 0);
 }
 
 /* Through tf_run: a press at tick 5, a second at 20; overlay text only while closed. */
@@ -161,7 +238,7 @@ static void full_loop(void)
     CHECK_EQ(saves, 1);
     CHECK_EQ(restores, 1);
     CHECK(texts - before > 3);
-    CHECK_EQ(nui, 4);
+    CHECK_EQ(nui, 6);
 }
 
 int main(void)
@@ -176,6 +253,10 @@ int main(void)
     RUN(display_off_passes);
     RUN(no_memory_means_no_hook);
     RUN(panel_redraws_every_500ms_while_open);
+    RUN(arrows_are_consumed_only_while_open_and_move_the_row);
+    RUN(arrows_pass_when_canon_owns_the_screen);
+    RUN(suppress_pairs_with_restore_on_every_close_path);
+    RUN(no_suppression_without_opening);
     RUN(full_loop);
     return TEST_RESULT;
 }
