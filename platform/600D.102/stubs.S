@@ -51,8 +51,13 @@ NSTUB(0xFF1E6310, _FIO_CreateFile)
 NSTUB(0xFF1E6254, _FIO_OpenFile)
 NSTUB(0xFF1E74B0, _FIO_FindFirstEx)
 NSTUB(0xFF1E7684,  FIO_FindClose)
+NSTUB(0xFF1E75A4,  FIO_FindNextEx)
+NSTUB(0xFF1E6464, _FIO_ReadFile)
+NSTUB(0xFF1E63BC, _FIO_RemoveFile)
+NSTUB(0xFF1E6D28, _FIO_RenameFile)
 
-/** Properties (plat_props_start) **/
+/** Properties (plat_props_start, plat_prop_set) **/
+NSTUB(0xFF05B6E4, _prop_request_change)
 NSTUB(0xFF05BE6C, _prop_cleanup)
 NSTUB(0xFF05BD4C,  prop_register_slave)                     // called by"GUI_RegisterPropertySlave"
 

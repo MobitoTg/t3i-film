@@ -22,11 +22,26 @@ extern void prop_register_slave(
     void *priv, void (*token_handler)(void *token));
 extern void *_prop_cleanup(void *token, int property);
 
-/* Properties we follow. One slot each; add an ID here to watch another int property. */
-static unsigned watch_ids[] = { PLAT_PROP_GUI_STATE, PLAT_PROP_SHOOTING_MODE, PLAT_PROP_LV_ACTION };
+/* Properties we follow. One slot each; add an ID here to watch another property. Every delivery is
+ * kept as raw bytes with its length (plat_prop_read), which is how the M3 safety layer knows Canon's
+ * current value and length without a prop_get_value stub. Ints are read from the first word. */
+#define WATCH_MAX_LEN 0x20
+static const unsigned watch_ids[] = {
+    PLAT_PROP_GUI_STATE, PLAT_PROP_SHOOTING_MODE, PLAT_PROP_LV_ACTION,
+    PLAT_PROP_MVR_REC_START, PLAT_PROP_JOB_STATE,
+    PLAT_PROP_PICTURE_STYLE,
+    PLAT_PROP_PICSET_STD + 0, PLAT_PROP_PICSET_STD + 1, PLAT_PROP_PICSET_STD + 2,
+    PLAT_PROP_PICSET_STD + 3, PLAT_PROP_PICSET_STD + 4, PLAT_PROP_PICSET_STD + 5,
+    PLAT_PROP_WB_MODE_PH, PLAT_PROP_WB_KELVIN_PH, PLAT_PROP_WB_MODE_LV, PLAT_PROP_WB_KELVIN_LV,
+    PLAT_PROP_WBS_GM, PLAT_PROP_WBS_BA,
+};
 #define N_WATCH (sizeof watch_ids / sizeof watch_ids[0])
-static volatile int watch_value[N_WATCH];
-static volatile int watch_seen[N_WATCH];
+static struct {
+    volatile unsigned seq;      /* odd while the handler is copying */
+    volatile unsigned len;      /* 0: never delivered */
+    unsigned char data[WATCH_MAX_LEN];
+} watch[N_WATCH];
+static unsigned watch_list[N_WATCH];    /* prop_register_slave wants a writable list */
 
 static void *global_token;
 static int registered;
@@ -36,14 +51,17 @@ static void token_handler(void *token)
     global_token = token;
 }
 
-/* Runs in Canon's property task: store the first word and return fast. */
+/* Runs in Canon's property task: copy the bytes and return fast. */
 static void *global_handler(unsigned property, void *priv, void *buf, unsigned len)
 {
     if (buf != NULL && len >= 4) {
         for (unsigned i = 0; i < N_WATCH; i++) {
             if (watch_ids[i] == property) {
-                watch_value[i] = *(int *)buf;
-                watch_seen[i] = 1;
+                watch[i].seq++;
+                watch[i].len = len <= WATCH_MAX_LEN ? len : WATCH_MAX_LEN + 1;  /* too long: seen, not stored */
+                if (len <= WATCH_MAX_LEN)
+                    memcpy(watch[i].data, buf, len);
+                watch[i].seq++;
             }
         }
     }
@@ -55,20 +73,38 @@ void plat_props_start(void)
     if (registered)
         return;
     registered = 1;
-    prop_register_slave(watch_ids, N_WATCH, global_handler, NULL, token_handler);
+    for (unsigned i = 0; i < N_WATCH; i++)
+        watch_list[i] = watch_ids[i];
+    prop_register_slave(watch_list, N_WATCH, global_handler, NULL, token_handler);
+}
+
+int plat_prop_read(unsigned id, void *buf, unsigned max)
+{
+    for (unsigned i = 0; i < N_WATCH; i++) {
+        if (watch_ids[i] != id)
+            continue;
+        for (int tries = 0; tries < 10; tries++) {      /* retry if the handler ran under us */
+            unsigned s0 = watch[i].seq, len = watch[i].len;
+            if (s0 & 1)
+                continue;
+            if (len == 0 || len > WATCH_MAX_LEN || len > max)
+                return -1;
+            memcpy(buf, watch[i].data, len);
+            if (watch[i].seq == s0)
+                return (int)len;
+        }
+        return -1;
+    }
+    return -1;
 }
 
 int plat_prop_get(unsigned id, int *value)
 {
-    for (unsigned i = 0; i < N_WATCH; i++) {
-        if (watch_ids[i] == id) {
-            if (!watch_seen[i])
-                return -1;
-            *value = watch_value[i];
-            return 0;
-        }
-    }
-    return -1;
+    unsigned char tmp[WATCH_MAX_LEN];
+    if (plat_prop_read(id, tmp, sizeof tmp) < 4)
+        return -1;
+    memcpy(value, tmp, 4);
+    return 0;
 }
 
 int plat_gui_mode(void)

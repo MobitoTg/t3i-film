@@ -98,6 +98,7 @@ void plat_bmp_restore(const unsigned char *src, int x, int y, int w, int h);
                                       * Canon system events (0x61 OLC refresh, power/card-door commands) */
 #define PLAT_BTN_FULLSHUTTER 0x4A
 #define PLAT_BTN_SYSTEM_NOISE 0x61  /* arrives constantly; never worth a log line */
+#define PLAT_BTN_SET   4     /* BGMT_PRESS_SET */
 #define PLAT_BTN_TRASH 0xD   /* BGMT_TRASH: one event per press, no release event on the 600D */
 
 /* Button hook. cb(code) runs in Canon's gui_main_task for every button event, BEFORE Canon
@@ -124,6 +125,74 @@ unsigned plat_palette_canon(int idx);
 /* Microsecond clock: Canon's 20-bit DIGIC timer (register 0xC0242014, ML timer.h GET_DIGIC_TIMER).
  * Wraps every 1,048,576 us; subtract and mask (stats.h tf_us_elapsed). A plain read. */
 unsigned plat_us(void);
+
+/* --- Camera settings (M3). The only way our code changes a Canon setting is plat_prop_set(), which
+ * enforces the whitelist below (architecture sections 5.2, 7 and 10). Read from the property slave's
+ * cache (the 600D has no verified prop_get_value stub, so Canon's own deliveries are what we know).
+ * IDs and encodings follow Magic Lantern (property.h, picstyle.c, lens.c) for DIGIC 4/5. --- */
+#define PLAT_PROP_MVR_REC_START 0x80030033  /* ML: 0 no, 1 starting, 2 recording */
+#define PLAT_PROP_JOB_STATE     0x80030012  /* ML PROP_LAST_JOB_STATE: 0 idle; capture or card write otherwise */
+#define PLAT_PROP_PICTURE_STYLE 0x80000028  /* len 4: 0x81 Std 0x82 Portrait 0x83 Landscape 0x84 Neutral 0x85 Faithful 0x86 Mono, 0x21-23 User Def */
+#define PLAT_PROP_PICSET_STD    0x02060001  /* ..0x02060006 = Std, Portrait, Landscape, Neutral, Faithful, Mono; len 0x18:
+                                             * int32 contrast, sharpness, saturation, tone, then two words we never change */
+#define PLAT_PROP_PICSET_COUNT  6
+#define PLAT_PROP_WB_MODE_PH    0x8000000D  /* len 4: 0 auto 1 sun 2 cloud 3 tungsten 4 fluor 5 flash 6 custom 8 shade 9 kelvin */
+#define PLAT_PROP_WB_KELVIN_PH  0x8000000E
+#define PLAT_PROP_WB_MODE_LV    0x80050018  /* ML writes the LV pair together with the PH pair (lens.c lens_set_kelvin) */
+#define PLAT_PROP_WB_KELVIN_LV  0x80050019
+#define PLAT_PROP_WBS_GM        0x80000010  /* len 4, signed, -9..9 */
+#define PLAT_PROP_WBS_BA        0x80000011
+
+/* plat_prop_set() results. */
+enum {
+    PLAT_PS_OK = 0,
+    PLAT_PS_SAFE = -1,          /* T3IFILM/SAFE exists: no property writes at all */
+    PLAT_PS_NOT_ALLOWED = -2,   /* id is not on the whitelist */
+    PLAT_PS_BUSY = -3,          /* capture, recording, or a Canon dialog / menu / playback is up */
+    PLAT_PS_UNKNOWN_STATE = -4, /* Canon has not told us the state yet: treated as busy */
+    PLAT_PS_NO_CURRENT = -5,    /* Canon has not delivered the current value */
+    PLAT_PS_LEN = -6,           /* length differs from the whitelist or from Canon's own */
+    PLAT_PS_RANGE = -7,         /* value outside the allowed range */
+    PLAT_PS_IMMUTABLE = -8,     /* the write would change bytes we never change */
+    PLAT_PS_READBACK = -9       /* Canon did not report the new value within 1 s */
+};
+
+/* Canon's latest value of a whitelisted property: its length (copied to buf, at most max bytes), or
+ * -1 if it is not watched, Canon has not delivered it, or it does not fit. */
+int plat_prop_read(unsigned id, void *buf, unsigned max);
+
+/* 0 if a property write would be allowed right now (not SAFE, idle, not recording, not capturing), else
+ * the PLAT_PS_ reason. */
+int plat_prop_busy(void);
+
+/* Change one Canon setting. Refuses (nothing written) unless: no SAFE file, id whitelisted, len equals
+ * both the whitelist and Canon's current length, value in range, bytes we never change identical to
+ * Canon's, and plat_prop_busy() is 0. A write equal to the current value is not sent. After a write it
+ * waits up to 1 s for Canon to report the new value (PLAT_PS_READBACK if it does not) and logs the
+ * outcome to LOG.TXT either way. Sleeps: call from our own task only, never from the button hook. */
+int plat_prop_set(unsigned id, const void *buf, unsigned len);
+
+/* --- Card files, M3 --- */
+
+/* Read a whole file: its length, -1 if it cannot be opened, -2 if it is longer than max. */
+int plat_file_read(const char *path, void *buf, unsigned max);
+
+/* Replace a file crash-safely: write NAME.TMP, check it, remove the old file, rename. 0 on success.
+ * Whatever the moment of a power cut, either the old file or the new one is complete (see
+ * plat_file_recover for the one in-between state). */
+int plat_file_write_atomic(const char *path, const void *buf, unsigned len);
+
+/* Boot-time cleanup after a power cut: if path is gone but NAME.TMP is there and valid(its content)
+ * says it is complete, rename it into place; otherwise drop a leftover NAME.TMP. scratch/max hold
+ * the content for the check. 1 if path exists afterwards, else 0. */
+int plat_file_recover(const char *path, int (*valid)(const void *, unsigned), void *scratch, unsigned max);
+
+/* Remove a file; 0 if it is gone afterwards (also when it never existed). */
+int plat_file_remove(const char *path);
+
+/* Call cb(name, arg) for every regular file in dir, in directory order; cb returns nonzero to stop.
+ * Returns the number of files seen, -1 if dir cannot be listed. Names are as Canon gives them (upper case 8.3). */
+int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void *arg);
 
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);
