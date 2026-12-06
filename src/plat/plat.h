@@ -48,6 +48,8 @@ int plat_screen_ready(void);
 /* Property IDs plat_prop_get can answer: only these are watched (the 600D has no
  * prop_get_value stub, so plat follows them with a property slave). */
 #define PLAT_PROP_GUI_STATE 0x80020000  /* ML PROP_GUI_STATE */
+#define PLAT_PROP_SHOOTING_MODE 0x80000000  /* ML PROP_SHOOTING_MODE: the mode dial; "during a mode switch it takes other values" */
+#define PLAT_PROP_LV_ACTION 0x80050022      /* ML PROP_LV_ACTION: 0 live view start, 1 stop */
 
 /* gui_state values: 0 idle (shooting screen, LV), 1 PLAY/MENU, 2 menu->disp, 3 quick review,
  * 9 Q menu, 12 quick review zoom. Only 0 is idle. */

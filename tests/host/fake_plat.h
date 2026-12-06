@@ -1,9 +1,11 @@
 /* Fake plat layer for the app tests: a tiny card, a call log, and a scriptable Canon GUI.
  * Include after main.c. The GUI starts idle with the display on; set on_sleep to change it
  * (it runs at every plat_sleep, i.e. once per 100 ms tick). */
-unsigned plat_palette_canon(int i) { (void)i; return 0x03000000u; }   /* read-only diagnostic only */
+static unsigned fake_pal[256];                          /* Canon's table; tests change entries */
+unsigned plat_palette_canon(int i) { return fake_pal[i & 255]; }   /* read-only diagnostics only */
 static int suppress_on, suppress_calls, unsuppress_calls;
-static int nui, npal, nperf;
+static int nui, npal, nperf, ndiag;
+static char diag_log[40][128];
 static char perf_log[24][96];
 static unsigned fake_us;
 unsigned plat_us(void) { fake_us += 150; return fake_us & 0xFFFFF; }
@@ -35,6 +37,11 @@ int plat_log_append(const char *p, const char *l)
         return 0;
     }
     if (!strncmp(l, "perf", 4)) { if (nperf < 24) snprintf(perf_log[nperf], 96, "%s", l); nperf++; return 0; }
+    if (!strncmp(l, "pal change", 10) || !strncmp(l, "mode dial", 9) || !strncmp(l, "live view", 9)) {
+        if (ndiag < 40) snprintf(diag_log[ndiag], 128, "%s", l);
+        ndiag++;
+        return 0;
+    }
     if (!strncmp(l, "pal", 3)) { npal++; return 0; }
     if (!strncmp(l, "trash", 5) || !strncmp(l, "menu", 4) || !strncmp(l, "ui ", 3) || !strncmp(l, "button", 6) || !strncmp(l, "canon", 5) || !strncmp(l, "arrow", 5)) {
         if (nui < 16) snprintf(ui_log[nui], 96, "%s", l);
@@ -67,8 +74,11 @@ int tf_draw_text(const struct tf_surface *s, const struct tf_font *f, int x, int
 }
 
 void plat_props_start(void) { props_started++; }
+static int fake_mode_prop = -1, fake_lv_prop = -1;      /* -1: Canon has not delivered it */
 int plat_prop_get(unsigned id, int *v)
 {
+    if (id == PLAT_PROP_SHOOTING_MODE) { if (fake_mode_prop < 0) return -1; *v = fake_mode_prop; return 0; }
+    if (id == PLAT_PROP_LV_ACTION) { if (fake_lv_prop < 0) return -1; *v = fake_lv_prop; return 0; }
     CHECK_EQ(id, PLAT_PROP_GUI_STATE);
     if (!prop_delivered) return -1;
     *v = gui_state;

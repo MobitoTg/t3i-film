@@ -68,6 +68,38 @@ static void save_then_restore_round_trips_and_skip_zero_overlays(void)
     CHECK(!memcmp(vram, orig, sizeof vram));
 }
 
+/* The word/burst copy must equal a plain byte copy at every alignment, width and edge, with and without
+ * zero-skipping (overlay). */
+static void word_copy_matches_byte_copy(void)
+{
+    static unsigned char src[400], d1[400], d2[400];
+    for (unsigned i = 0; i < sizeof src; i++)
+        src[i] = (i * 37 % 11 == 0) ? 0 : (unsigned char)(i * 13 + 1);   /* some zero (transparent) bytes */
+    for (int skip = 0; skip < 2; skip++)
+        for (int so = 0; so < 8; so++)
+            for (int dof = 0; dof < 8; dof++)
+                for (int n = 0; n < 70; n++) {
+                    memset(d1, 0xAA, sizeof d1);
+                    memset(d2, 0xAA, sizeof d2);
+                    plat_copy_run(d1 + dof, src + so, n, skip);
+                    for (int i = 0; i < n; i++)
+                        if (!skip || src[so + i]) d2[dof + i] = src[so + i];
+                    CHECK(!memcmp(d1, d2, sizeof d1));                   /* and nothing past the end */
+                }
+}
+
+/* An opaque full-screen blit (the menu) is one burst per row and lands exactly. */
+static void opaque_full_screen_flush_is_exact(void)
+{
+    static unsigned char fb[720 * 480];
+    for (unsigned i = 0; i < sizeof fb; i++) fb[i] = (unsigned char)(i % 250 + 1);
+    memset(vram, 0, sizeof vram);
+    plat_vram_copy(vram, 1, fb, 720, 0, 0, 0, 0, 720, 480, 1);
+    for (int y = 0; y < 480; y += 37)
+        CHECK(!memcmp(&AT(0, y), &fb[y * 720], 720));
+    CHECK_EQ(AT(720, 5), 0);                                     /* the 240-byte margin of each row is untouched */
+}
+
 /* --- fake card for fio_append --- */
 static int exists_flag, creates, opens_fail, odd_handle, writes, closed;
 static char content[256];
@@ -114,6 +146,8 @@ int main(void)
     RUN(overlay_text_origin_is_the_visible_corner_offset);
     RUN(clipping_never_leaves_the_visible_window);
     RUN(save_then_restore_round_trips_and_skip_zero_overlays);
+    RUN(word_copy_matches_byte_copy);
+    RUN(opaque_full_screen_flush_is_exact);
     RUN(append_creates_once_then_opens);
     RUN(odd_handle_is_a_valid_handle);
     RUN(open_failing_on_an_existing_file_never_creates);

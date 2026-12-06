@@ -23,7 +23,7 @@ extern void prop_register_slave(
 extern void *_prop_cleanup(void *token, int property);
 
 /* Properties we follow. One slot each; add an ID here to watch another int property. */
-static unsigned watch_ids[] = { PLAT_PROP_GUI_STATE };
+static unsigned watch_ids[] = { PLAT_PROP_GUI_STATE, PLAT_PROP_SHOOTING_MODE, PLAT_PROP_LV_ACTION };
 #define N_WATCH (sizeof watch_ids / sizeof watch_ids[0])
 static volatile int watch_value[N_WATCH];
 static volatile int watch_seen[N_WATCH];
