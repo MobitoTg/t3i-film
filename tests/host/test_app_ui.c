@@ -6,6 +6,7 @@
 #define VERSION "testhash"
 #include "../../src/app/main.c"
 #include "../../src/app/ui.c"
+#include "../../src/app/fmt.c"
 #include "../../src/app/palette.c"
 #include "fake_plat.h"
 
@@ -107,6 +108,35 @@ static void closed_passes_every_button_open_consumes_every_user_button(void)
     }
     CHECK(tf_ui_is_open());                    /* none of them leaves the menu, PLAY included */
     CHECK(suppress_on);
+}
+
+/* SET picks the highlighted row: consumed, acted on by the tf_ui task (not the button hook), and only while the menu is up. */
+static void set_picks_the_highlighted_row_from_the_tick(void)
+{
+    reset();
+    rcp_picks = 0; rcp_last_pick = -1;
+    CHECK_EQ(button_cb(PLAT_BTN_SET), 0);          /* closed: Canon's SET */
+    tick();
+    CHECK_EQ(rcp_picks, 0);
+    button_cb(TRASH); tick();
+    button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN_R);
+    CHECK_EQ(button_cb(PLAT_BTN_SET), 1);
+    CHECK_EQ(rcp_picks, 0);                        /* the hook only records the press */
+    tick();
+    CHECK_EQ(rcp_picks, 1);
+    CHECK_EQ(rcp_last_pick, 1);
+    tick();
+    CHECK_EQ(rcp_picks, 1);                        /* once per press */
+    CHECK(tf_ui_is_open());
+    /* a SET that lands as Canon takes the screen is dropped, not applied later */
+    button_cb(PLAT_BTN_SET);
+    canon(1, 1, 1);
+    tick();
+    CHECK_EQ(rcp_picks, 1);
+    canon(0, 0, 1);
+    button_cb(TRASH); tick();
+    tick();
+    CHECK_EQ(rcp_picks, 1);
 }
 
 static void shutter_and_system_events_always_pass(void)
@@ -314,6 +344,7 @@ int main(void)
     RUN(trash_again_closes_and_restores);
     RUN(menu_passes_when_closed_and_is_a_consumed_noop_when_open);
     RUN(closed_passes_every_button_open_consumes_every_user_button);
+    RUN(set_picks_the_highlighted_row_from_the_tick);
     RUN(shutter_and_system_events_always_pass);
     RUN(full_shutter_passes_and_gives_the_screen_to_canon);
     RUN(canon_taking_the_screen_closes_without_painting_back);

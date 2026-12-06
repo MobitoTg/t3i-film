@@ -31,6 +31,11 @@ check "no SAFE by default" test -z "$(fat ls "$IMG" / | grep -c T3IFILM | grep -
 "$ROOT/tools/make-sd-image.sh" --safe --autoexec "$T/AUTOEXEC.BIN" --size-mib 64 "$T/safe.img" >/dev/null || fail "build safe image"
 check "--safe creates T3IFILM/SAFE (0 bytes)" test "$(fat ls "$T/safe.img" /T3IFILM)" = "SAFE         0"
 
+"$ROOT/tools/make-sd-image.sh" --recipes "$ROOT/samples/RECIPES" --recipes "$ROOT/tests/fixtures/RECIPES" --autoexec "$T/AUTOEXEC.BIN" --size-mib 64 "$T/rcp.img" >/dev/null || fail "build recipe image"
+check "--recipes copies every .RCP into T3IFILM/RECIPES" test "$(fat ls "$T/rcp.img" /T3IFILM/RECIPES | awk '{print $1}' | sort | tr '\n' ' ')" = "TSTBAD.RCP TSTBW.RCP TSTCOOL.RCP TSTWARM.RCP "
+check "a sample round-trips" cmp <(fat get "$T/rcp.img" /T3IFILM/RECIPES/TSTBW.RCP) "$ROOT/samples/RECIPES/TSTBW.RCP"
+check "--recipes refuses a missing directory" bash -c "! '$ROOT/tools/make-sd-image.sh' --recipes /nonexistent --autoexec '$T/AUTOEXEC.BIN' --size-mib 64 '$T/x.img' 2>/dev/null"
+
 check "rebuilding over an existing image works" "$ROOT/tools/make-sd-image.sh" --autoexec "$T/AUTOEXEC.BIN" --size-mib 64 "$IMG"
 check "refuses /dev target"   bash -c "! '$ROOT/tools/make-sd-image.sh' --autoexec '$T/AUTOEXEC.BIN' /dev/null 2>/dev/null"
 check "refuses /run/media"    bash -c "! '$ROOT/tools/make-sd-image.sh' --autoexec '$T/AUTOEXEC.BIN' /run/media/x/sd.img 2>/dev/null"

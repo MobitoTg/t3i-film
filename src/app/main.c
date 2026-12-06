@@ -1,5 +1,5 @@
 /*
- * M1/M2 app (ui.c has the Trash toggle and the off-screen buffer): honour T3IFILM/SAFE, otherwise draw "t3i-film <build>" and log a line,
+ * M1-M3 app (ui.c has the Trash toggle and the off-screen buffer): honour T3IFILM/SAFE, otherwise draw "t3i-film <build>" and log a line,
  * and step aside whenever Canon's own screens (MENU, Q, PLAY, review) or a blank display are up.
  *
  * app_main() runs inside Canon's init_task, before the card is mounted, so it
@@ -11,6 +11,11 @@
 #include "plat.h"
 #include "ui.h"
 #include "palette.h"
+#include "rcp.h"
+
+#ifdef T3I_SELFTEST
+void tf_selftest(void);
+#endif
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -62,6 +67,10 @@ int tf_run(int frames)
     plat_props_start();
     if (!tf_ui_init())
         plat_log_append(TF_LOG_FILE, "ui off: no memory for the off-screen buffer");
+    tf_rcp_init();
+#ifdef T3I_SELFTEST
+    tf_selftest();                      /* emulator proof run (make qemu-build QEMU_SELFTEST=y), never in a camera build */
+#endif
 
     /* Poll Canon's GUI state every 100 ms. Draw as soon as the screen is ours again
      * (so a return from MENU shows within ~200 ms), then refresh every 500 ms because

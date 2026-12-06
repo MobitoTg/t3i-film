@@ -3,7 +3,8 @@
 #   make              build/AUTOEXEC.BIN (camera build) + forbidden-stub lint
 #   make qemu-build   build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (hangs real cameras!)
 #   make qemu-build QEMU_DISPLAY_ON=y   same, but the display always counts as on (idle-screen proof runs)
-#   make sd-image     build/sd.img (emulator card with the qemu build); sd-image-safe adds T3IFILM/SAFE
+#   make qemu-build QEMU_SELFTEST=y      same, plus the M3 emulator proof run: apply every sample recipe, restore, dump to LOG.TXT
+#   make sd-image     build/sd.img (emulator card with the qemu build, with the sample recipes); sd-image-safe adds T3IFILM/SAFE
 #   make test         host unit tests + lint self-test + lint on the camera build
 #   make qemu-image   build the qemu-eos Docker image (slow, once)
 #   make clean
@@ -58,13 +59,16 @@ ifeq ($(CONFIG_QEMU),y)
     ifeq ($(QEMU_DISPLAY_ON),y)
         CFLAGS += -DT3I_FAKE_DISPLAY_ON
     endif
+    ifeq ($(QEMU_SELFTEST),y)
+        CFLAGS += -DT3I_SELFTEST
+    endif
 endif
 # gcc 16 warns on one ML line (reboot.c busy_wait); keep vendor code byte-identical.
 VENDOR_CFLAGS := -Wno-error=unused-but-set-variable
 
 # --- payload ("magiclantern" in ML terms): relocated to RESTARTSTART, runs inside DryOS ---
 # entry.o must be first so copy_and_restart is the first code.
-PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o plat_gui.o plat_palette.o main.o ui.o palette.o gfx.o font_data.o)
+PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o plat_gui.o plat_palette.o plat_prop.o plat_file.o propguard.o main.o ui.o palette.o gfx.o font_data.o fmt.o recipe.o cfg.o rcp.o$(if $(filter y,$(QEMU_SELFTEST)), selftest.o))
 # --- loader (autoexec.bin at AUTOEXEC_BASE): checks fw signature, copies payload ---
 # footer.o must be last so xor_chk finds the footer at the end.
 LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cache.o)
@@ -139,10 +143,10 @@ qemu-build:
 	$(MAKE) BUILD=build/qemu CONFIG_QEMU=y
 
 sd-image: qemu-build
-	tools/make-sd-image.sh build/sd.img
+	tools/make-sd-image.sh --recipes samples/RECIPES --recipes tests/fixtures/RECIPES build/sd.img
 
 sd-image-safe: qemu-build
-	tools/make-sd-image.sh --safe build/sd-safe.img
+	tools/make-sd-image.sh --safe --recipes samples/RECIPES build/sd-safe.img
 
 # --- fonts and the menu preview (host only) ---
 # Needs Pillow: python3 -m venv build/venv && build/venv/bin/pip install pillow

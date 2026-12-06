@@ -87,3 +87,13 @@ int plat_prop_get(unsigned id, int *v)
 int plat_gui_mode(void) { return gui_mode; }
 int plat_display_on(void) { return display_on; }
 
+
+/* Recipe layer (rcp.c) stand-in: three rows, a pick log. */
+static int rcp_picks, rcp_last_pick = -1, rcp_inits, rcp_refreshes;
+static const char *const row_text[3] = { "First row", "Second row", "Third row" };
+void tf_rcp_init(void) { rcp_inits++; }
+void tf_rcp_refresh(void) { rcp_refreshes++; }
+int tf_rcp_count(void) { return 3; }
+void tf_rcp_label(int i, char *out, unsigned max) { snprintf(out, max, "%s", row_text[i]); }
+void tf_rcp_pick(int i) { rcp_picks++; rcp_last_pick = i; }
+const char *tf_rcp_status(void) { return ""; }

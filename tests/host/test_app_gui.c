@@ -6,6 +6,7 @@
 #define VERSION "testhash"
 #include "../../src/app/main.c"
 #include "../../src/app/ui.c"
+#include "../../src/app/fmt.c"
 #include "../../src/app/palette.c"
 #include "fake_plat.h"
 

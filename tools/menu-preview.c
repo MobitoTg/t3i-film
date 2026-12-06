@@ -7,6 +7,7 @@
 #include "../src/plat/vram_map.h"
 #include "../src/app/main.c"
 #include "../src/app/ui.c"
+#include "../src/app/fmt.c"
 #include "../src/app/gfx.c"
 #include "../src/app/font_data.c"
 
@@ -29,6 +30,14 @@ int plat_display_on(void) { return 1; }
 unsigned plat_us(void) { static unsigned t; return t += 100; }
 void *plat_alloc(unsigned n) { (void)n; return nheap < 2 ? heap[nheap++] : 0; }
 void plat_on_button(int (*c)(int)) { cb = c; }
+/* Recipe layer stand-in: the labels the camera would show for the three sample recipes. */
+static const char *const labels[] = { "* Stock (restore)", "  Test B&W", "  Test cool slide", "  Test warm negative" };
+void tf_rcp_init(void) {}
+void tf_rcp_refresh(void) {}
+int tf_rcp_count(void) { return 4; }
+void tf_rcp_label(int i, char *out, unsigned max) { snprintf(out, max, "%s", labels[i]); }
+void tf_rcp_pick(int i) { (void)i; }
+const char *tf_rcp_status(void) { return "Applied: Test warm negative"; }
 void plat_canon_bmp_suppress(int on) { (void)on; }
 int plat_canon_bmp_suppressed(void) { return 0; }
 void plat_bmp_blit(const unsigned char *s, int x, int y, int w, int h, int z)

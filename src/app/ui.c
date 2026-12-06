@@ -10,6 +10,7 @@
 #include "plat.h"
 #include "font.h"
 #include "stats.h"
+#include "rcp.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -21,14 +22,16 @@
 #define KEY_LOG_MAX     40     /* of those, key lines (to learn what each button sends) */
 #define REFRESH_TICKS   5      /* Canon repaints now and then: redraw the panel every 500 ms */
 
-/* Full-screen placeholder menu: three dummy rows, one selected. */
-#define N_ROWS     3
+/* Full-screen recipe list (M3, plain; the designed picker is M6): row 0 is "Stock (restore)", then one row per
+ * recipe file. Up/Down move, SET applies the highlighted row, Trash closes. */
+#define ROW_VISIBLE 8
 #define ROW_X      40
-#define ROW_Y0     120
-#define ROW_STEP   60
-#define ROW_H      48
+#define ROW_Y0     104
+#define ROW_STEP   38
+#define ROW_H      32
 #define ROW_W      (PLAT_SCREEN_W - 2 * ROW_X)
-static const char *const row_text[N_ROWS] = { "First row", "Second row", "Third row" };
+#define STATUS_Y   416
+#define HINT_Y     444
 
 /* Text colours (Canon palette indices). Anti-aliased greys only where the background is known (black). */
 static const struct tf_ramp ramp_white = TF_RAMP_SOLID(PLAT_COLOR_WHITE);   /* 1-bit, over Canon's screens */
@@ -41,6 +44,8 @@ static int dx0, dy0, dx1, dy1; /* dirty rectangle (empty when dx1 <= dx0) */
 
 static volatile int ui_open;       /* wanted state, set from the gui task */
 static volatile int sel;           /* highlighted row, moved from the gui task */
+static volatile int pick_req;      /* row + 1 the user pressed SET on; the tf_ui task acts on it */
+static int top, drawn_top;         /* first visible row */
 static volatile int restore_ok;    /* closing under Canon's own steam must not paint old pixels back */
 static int panel_drawn, since, drawn_sel, suppressed;
 
@@ -50,7 +55,7 @@ static struct tf_stat st_draw, st_flush, st_move, st_overlay, st_save, st_restor
 static int perf_logged, benched;
 
 /* --- button events: single producer (gui task), single consumer (tf_ui task) --- */
-enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW, EV_KEY };
+enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW, EV_KEY, EV_PICK };
 struct ev { int kind, gs, gm, on; };
 #define RING 16
 static struct ev ring[RING];
@@ -133,9 +138,12 @@ int tf_ui_button(int code)
         return 0;                       /* Canon owns the screen; the tick closes us */
     if (code == PLAT_BTN_UP || code == PLAT_BTN_DOWN) {
         int d = code == PLAT_BTN_UP ? -1 : 1, n = sel + d;
-        if (n >= 0 && n < N_ROWS)
+        if (n >= 0 && n < tf_rcp_count())
             sel = n;
         push(EV_ARROW, sel, d, 0);
+    } else if (code == PLAT_BTN_SET) {
+        pick_req = sel + 1;
+        push(EV_PICK, sel, 0, 0);
     } else if (code != PLAT_BTN_UP_R && code != PLAT_BTN_DOWN_R) {
         push(EV_KEY, code, 1, 0);       /* consumed, does nothing (yet) */
     }
@@ -186,22 +194,44 @@ void tf_ui_overlay(const char *text)
 
 static void draw_row(int i)
 {
-    int y = ROW_Y0 + i * ROW_STEP, on = i == sel;
+    if (i < top || i >= top + ROW_VISIBLE || i >= tf_rcp_count())
+        return;
+    int y = ROW_Y0 + (i - top) * ROW_STEP, on = i == sel;
+    char label[48];
+    tf_rcp_label(i, label, sizeof label);
     fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
     fb_text(ROW_X + 16, y + (ROW_H - tf_font_body.height) / 2, &tf_font_body,
-            on ? &ramp_black : &ramp_on_black, row_text[i]);
+            on ? &ramp_black : &ramp_on_black, label);
+}
+
+static void draw_status(const char *text)
+{
+    fb_rect(ROW_X, STATUS_Y, ROW_W, 24, PLAT_COLOR_BLACK);
+    fb_text(ROW_X, STATUS_Y, &tf_font_small, &ramp_on_black, text);
+}
+
+/* Keep the highlighted row inside the window of ROW_VISIBLE rows. */
+static void follow_sel(void)
+{
+    if (sel < top)
+        top = sel;
+    else if (sel >= top + ROW_VISIBLE)
+        top = sel - ROW_VISIBLE + 1;
 }
 
 /* The whole screen into the off-screen buffer; nothing reaches VRAM until fb_flush. */
 static void draw_screen_fb(void)
 {
+    follow_sel();
     fb_rect(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H, PLAT_COLOR_BLACK);
     fb_text(ROW_X, 24, &tf_font_title, &ramp_on_black, "t3i-film");
     fb_text(ROW_X, 70, &tf_font_small, &ramp_on_black, VERSION);
-    for (int i = 0; i < N_ROWS; i++)
+    for (int i = top; i < top + ROW_VISIBLE; i++)
         draw_row(i);
     drawn_sel = sel;
-    fb_text(ROW_X, 428, &tf_font_small, &ramp_on_black, "Up/Down: move   TRASH: close");
+    drawn_top = top;
+    draw_status(tf_rcp_status());
+    fb_text(ROW_X, HINT_Y, &tf_font_small, &ramp_on_black, "Up/Down: move   SET: apply   TRASH: close");
 }
 
 /* One full draw plus one full flush, each timed. */
@@ -246,28 +276,6 @@ static char *tf_put_hex(char *p, int v)
     return p;
 }
 
-char *tf_put_str(char *p, const char *s)
-{
-    while (*s)
-        *p++ = *s++;
-    *p = 0;
-    return p;
-}
-
-char *tf_put_int(char *p, int v)
-{
-    char tmp[12];
-    int n = 0;
-    unsigned u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
-    do { tmp[n++] = '0' + u % 10; u /= 10; } while (u);
-    if (v < 0)
-        *p++ = '-';
-    while (n)
-        *p++ = tmp[--n];
-    *p = 0;
-    return p;
-}
-
 static void log_line(const char *what, const struct ev *e)
 {
     if (logged >= LOG_EVENT_MAX)
@@ -303,6 +311,13 @@ static void drain_log(void)
             char *p = tf_put_str(l, "key 0x");
             p = tf_put_hex(p, e.gs);
             tf_put_str(p, e.gm ? " consumed" : " passed to canon");
+            log_line(l, 0);
+            break;
+        }
+        case EV_PICK: {
+            char l[32];
+            char *p = tf_put_str(l, "set pressed row=");
+            tf_put_int(p, e.gs);
             log_line(l, 0);
             break;
         }
@@ -372,9 +387,13 @@ void tf_ui_tick(int gs, int gm, int on)
         ui_open = 0;
         restore_ok = 0;
     }
+    if (!ui_open)
+        pick_req = 0;                       /* a SET that arrived as the menu closed is dropped, never applied later */
 
     if (ui_open) {
         if (!panel_drawn) {
+            tf_rcp_refresh();
+            top = 0;
             unsigned ts = plat_us();
             plat_bmp_save(under, 0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
             tf_stat_add(&st_save, tf_us_elapsed(ts, plat_us()));
@@ -387,10 +406,23 @@ void tf_ui_tick(int gs, int gm, int on)
             log_line("ui open", 0);
             if (!benched)
                 bench();
+        } else if (pick_req) {
+            int row = pick_req - 1;
+            pick_req = 0;
+            draw_status("Working...");
+            fb_flush();
+            tf_rcp_pick(row);               /* blocks for the read-backs: up to a few seconds */
+            draw_screen();
+            since = 0;
         } else if (sel != drawn_sel) {
             unsigned tm = plat_us();
-            draw_row(drawn_sel);            /* only the row that lost the highlight and the one that gained it */
-            draw_row(sel);
+            follow_sel();
+            if (top != drawn_top) {
+                draw_screen_fb();           /* the window scrolled: every row moves */
+            } else {
+                draw_row(drawn_sel);        /* only the row that lost the highlight and the one that gained it */
+                draw_row(sel);
+            }
             drawn_sel = sel;
             fb_flush();
             tf_stat_add(&st_move, tf_us_elapsed(tm, plat_us()));
