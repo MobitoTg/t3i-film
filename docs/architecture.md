@@ -335,16 +335,18 @@ ML's precedent: heavy RAW work (Dual ISO via cr2hdr, MLV processing) runs on the
 
 #### L1a property map (whitelist for `plat_prop_set`)
 
-| Field | Property | Range (600D) |
-|---|---|---|
-| Style select | `PROP_PICTURE_STYLE 0x80000028` | Standard, Portrait, Landscape, Neutral, Faithful, Monochrome, User Def 1-3 |
-| User Def base | `PROP_PICSTYLE_OF_USERDEF1..3 0x80000071-73` | preset styles |
-| Contrast, saturation, tone, sharpness | `PROP_PICSTYLE_SETTINGS_* 0x80000066-70` | -4..+4; sharpness 0..7 |
-| B&W filter and toning | Monochrome settings | filter N/Ye/Or/R/G; toning N/S/B/P/G |
-| WB | `PROP_WB_MODE_PH 0x8000000D`, `PROP_WB_KELVIN_PH 0x8000000E` | presets; 2500-10000 K |
-| WB shift | `PROP_WBS_BA 0x80000011`, `PROP_WBS_GM 0x80000010` (signed 8-bit, len 4) | ±9 |
-| ALO, HTP | `PROP_ALO 0x8000003D`, `PROP_HTP 0x8000004a` | off/low/std/high; on/off |
-| (M3c only) style blob | found in spike S1 | validated blob |
+Corrected for the 600D during M3 against Magic Lantern's `property.h` and `picstyle.c` (the first draft of this table used the DIGIC 8 picture-style IDs). Code: `src/plat/propguard.c`.
+
+| Field | Property | Encoding / range (600D) | M3 |
+|---|---|---|---|
+| Style select | `PROP_PICTURE_STYLE 0x80000028`, len 4 | `0x81` Standard, `82` Portrait, `83` Landscape, `84` Neutral, `85` Faithful, `86` Monochrome; User Def `0x21-23` (restore only) | written |
+| Contrast, saturation, tone, sharpness | `PROP_PICSTYLE_SETTINGS_*` = `0x02060001-06` (Standard, Portrait, Landscape, Neutral, Faithful, Monochrome), len `0x18` | int32 words: contrast, sharpness, saturation, tone (-4..+4; sharpness 0..7), then two words we never change (checked equal to Canon's before a write) | written |
+| WB | `PROP_WB_MODE_PH 0x8000000D`, `PROP_WB_KELVIN_PH 0x8000000E`, and the LV pair `PROP_WB_MODE_LV 0x80050018`, `PROP_WB_KELVIN_LV 0x80050019`, all len 4 | mode 0 auto, 1 sun, 2 cloud, 3 tungsten, 4 fluorescent, 5 flash, 8 shade, 9 kelvin (6 custom restore only); 2500-10000 K | written (ML always writes the LV and PH pairs together, `lens_set_kelvin`) |
+| WB shift | `PROP_WBS_GM 0x80000010`, `PROP_WBS_BA 0x80000011`, len 4 | signed byte in an int32, written sign-extended as ML does; -9..+9 | written |
+| ALO, HTP | `PROP_ALO 0x8000003D`, `PROP_HTP 0x8000004a` | ALO 0 std, 1 low, 2 high, 3 off; HTP encoding unverified | **not written** (ML only reads them) |
+| B&W filter and toning | not found | ML's settings struct has no such fields; on Canon's Monochrome the saturation and tone slots may carry them | **not written**; a recipe with `base=monochrome` may not set saturation or tone |
+| User Def base | `0x0206000a-0c` | preset styles | **not written** (no User Def in M3) |
+| (M3c only) style blob | found in spike S1 | validated blob | later |
 
 ### 5.3 What shows where
 
@@ -447,12 +449,16 @@ Grain and halation have to be applied without perceptible lag while shooting, no
   ```
   `*.PST` files are our compiled style blobs (L1b). In the three-slot fallback, `style=userdef1..3` is used instead. `*.LUT` files are packed int16 residual LUTs. Both are generated on the PC by `tools/recipec` from one recipe source plus a reference `.cube`.
 - **`T3IFILM/STATE.CFG`** stores the selected recipe, darkroom mode and UI settings. It is written with the same TMP-then-rename pattern, and only on change.
-- **Property writes** (`plat_prop_set`):
-  - Whitelist about 12 IDs: the L1a property map in section 5.2 plus `PROP_REVIEW_TIME` if needed.
-  - Read the current value and length with `prop_get_value`, and refuse if the length differs.
+- **Property writes** (`plat_prop_set`, built in M3):
+  - Whitelist of 13 IDs: the L1a property map in section 5.2 (no `PROP_REVIEW_TIME`).
+  - Read the current value and length, and refuse if the length differs. The 600D has no verified `prop_get_value` stub, so the "read" is the value Canon last delivered to our property slave (`plat_gui.c`), kept with its length.
+  - Writes go through `_prop_request_change`, only for values that differ from the current one.
   - Range-check against the table, and never write during capture, recording or a Canon dialog.
-  - Read back and log.
-  - On first boot, snapshot the user's original values to `T3IFILM/ORIG.CFG` so "restore stock settings" exists.
+  - Read back (wait up to 1 s for Canon to report the new value) and log to `LOG.TXT`.
+  - If `T3IFILM/SAFE` exists, no property is written at all.
+  - On the first apply, snapshot the user's original values to `T3IFILM/ORIG.CFG` so "restore stock settings" exists. Every apply is "the original, plus this recipe's fields", so switching recipes leaves nothing of the previous one. Picking Stock writes the original back, checks it byte for byte, and deletes `ORIG.CFG` (the next apply snapshots whatever the user has set by then).
+  - `ORIG.CFG` and `STATE.CFG` are small ASCII files with a checksummed end line; they are replaced via `NAME.TMP` (write, check, remove old, rename) and repaired at boot (`plat_file_recover`). A damaged `ORIG.CFG` blocks applying: nothing is written, and it is never overwritten.
+  - M3 does not re-apply anything at boot: Canon keeps the settings itself, and `STATE.CFG` only says which recipe the menu marks as active.
 - **Canon files:** `DCIM` naming, numbering and folders are never changed. CR2 and MOV files are never opened for writing.
 - **Card-full:** Canon handles it. Our rewritten JPGs can grow by up to 30 %, so the darkroom refuses work when free space drops below 200 MB.
 
