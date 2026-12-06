@@ -18,6 +18,8 @@ typedef struct {
     int thr, rad, str_q8;       /* threshold 0..254, box radius in blocks, strength * 256 */
     int rx, ry;                 /* luma blocks per chroma block, horizontally / vertically */
     int cbw, cbh;               /* chroma block grid */
+    int cshift;                 /* log2(rx*ry) when that is a power of two, else -1 */
+    uint32_t box_m;             /* reciprocal of the box window (2*rad+1) for the blur */
     uint32_t seed;
 } hal_t;
 

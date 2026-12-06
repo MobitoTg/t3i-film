@@ -1,4 +1,4 @@
-# M4 slices 1-3: coefficient-domain JPEG codec, grain, halation, develop hook
+# M4 slices 1-4: coefficient-domain JPEG codec, grain, halation, develop hook, speed
 
 Slices 1-2 are host-only. Since slice 3 the codec is in the camera build (`jpegc.o grain.o halation.o develop.o` in `PAYLOAD_OBJS`) behind one test hook, described at the end.
 
@@ -110,6 +110,53 @@ Tests: `tests/host/test_develop.c` runs the real `develop.c` on a fake card: the
 
 These times come from QEMU's own timer and say nothing about the body; the same two files take 0.02 s and 0.20 s on the host. Both developed files decode with `djpeg -strict`, the originals' md5 is unchanged, and both are byte-identical to the host tool's output for the same settings. The synthetic files are generated (ImageMagick gradient + noise, `cjpeg -sample 2x1`), not Canon files; no photo of mbito's went to the t440. Real-file behaviour of the codec is covered on the host (68 Canon files, byte-identical).
 
+## Slice 4: speed (same output, about half the instructions)
+
+The first body run (slice 3) took 55-57 s per 18 MP photo: pass 1 15.2-15.7 s (card read 3.0), pass 2 40.1-41.5 s (card read 3.0, card write 3.9-4.1). **The output did not change by a single bit; the same photo, the same settings, the same file.** Proof is below.
+
+**How it was measured.** There is no cycle counter on the body we can read back cheaply, so `tools/bench-arm/run.sh JPEG [CFLAGS]` (t440: ARM toolchain + Docker) builds the codec for the ARM926 with the camera's flags and runs the two passes under `qemu-system-arm -M versatilepb -icount shift=0`. With `-icount shift=0` one emulated instruction takes exactly 1 ns of emulated time, and the program reads that clock from the SP804 timer, so the result is an **instruction count** of each pass, deterministic and independent of how busy the t440 is. It also prints the size and an FNV hash of the developed file. It is a proxy: no cache misses, no multi-cycle multiplies or taken-branch penalties. The proxy is good enough to rank code changes, and it calibrates well against the body: slice-3 code measured 1172 M instructions in pass 1 and 3310 M in pass 2, which against the body's compute time (card I/O taken out: 12.4 s and 33.9 s) is **10.6 and 10.2 ns per instruction** (about 2 cycles per instruction at 200 MHz, the same for both passes).
+
+**Where the time went** (slice-3 code, ARM instructions per 18 MP photo, `IMG_9832.JPG`): pass 1 was dominated by the Huffman decode plus two things done for every luma block: a 63-term energy sum with 64-bit multiplies and a bit-by-bit 64-bit square root. Pass 2 had a division-heavy halation (14 64-bit divisions per MCU, 64-bit variables everywhere), a grain loop that did a 64-bit multiply and a clamp for every one of 64 coefficients, a decoder that called a refill function for almost every coefficient, and an encoder that wrote bits through a function per byte. The blur divided by a variable in every element of six passes.
+
+**What changed** (all in `src/codec`, plus the card layer):
+
+| Change | Where | Effect |
+|---|---|---|
+| The decoder keeps its bit buffer and read pointer in registers and refills 16 bits inline (the careful byte loop only runs at a `0xFF`, a window edge or the end); table pointers resolved once per component; the lookup table is 8 bits (97 % of Canon's AC codes are at most 8 bits) instead of 9, so four tables take 1 KB of the 8 KB data cache instead of 4 KB | `jpegc.c`, `jpegc.h` | decode |
+| Analysis pass has its own decode walk, `jc_dec_mcu_scan`: no coefficients are stored, chroma AC data is only skipped, luma AC energy is added up while decoding (non-zero coefficients only, one `umlal`) | `jpegc.c`, `halation.c` | pass 1 |
+| Luma AC energy `e2` is now delivered by the decoder (`jc_info.e2[]`) and used by both passes; nothing sums 63 coefficients any more. The square roots disappeared too: `floor(sqrt(e2)/16) = isqrt(e2 >> 8)`, and a block that cannot reach the threshold is decided by comparing `e2 >> 8` with `need^2` | `halation.c` | both passes |
+| Halation per MCU: 32-bit arithmetic with explicit `smull` for the wide products, no 64-bit divisions (`dither + floor` collapsed to one 32-bit floor division, rho by 32-bit divide only where clipping happened, chroma average by shift), and an exact early-out: an MCU whose glow neighbourhood is all zero is left alone | `halation.c` | pass 2 |
+| Blur: reciprocal multiply instead of a division per element, edge clamps compiled out of the middle of each line, the excess-to-0..255 mapping through a table | `halation.c` | pass 1 |
+| Grain: one multiply for the four-byte noise sum, an exact test that skips the 64-bit product when the result rounds to no change, the tail of coefficients that can never change dropped from the loop, no clamp unless the result left the range | `grain.c` | pass 2 |
+| Encoder: bits go to locals without bounds checks (room for a whole block is made once), one `clz` for the category, code and value bits in one write, the end of the block found by 8-coefficient group tests, no per-coefficient function calls | `jpegc.c` | pass 2 |
+| Codec compiled `-O2 -mtune=arm946e-s` (the rest of the payload stays `-Os`) | `Makefile` | all |
+| Card: read-ahead and write-behind through two 64 KB uncached DMA buffers (16 KB if Canon's heap cannot spare them) instead of a 16 KB request per call. Write errors can now appear at a later `plat_fwrite` or at `plat_fflush` (the develop hook flushes before it checks); the logic is header-only `fio_buf.h`, tested with a fake card | `plat_file.c`, `fio_buf.h`, `develop.c` | I/O |
+
+**Instruction counts** (`IMG_9832.JPG`, the t440 photo; ARM, whole photo; pass 1 / pass 2):
+
+| | pass 1 | pass 2 | total | vs slice 3 |
+|---|---|---|---|---|
+| slice 3 (before), `-Os` | 1172 M | 3310 M | 4482 M | 1.00 |
+| slice 4, `-Os` | 485 M | 1778 M | 2263 M | 0.50 |
+| slice 4, `-O2` (what the camera build uses) | **469 M** | **1659 M** | **2128 M** | **0.47** |
+
+Of the 1659 M in pass 2, decode + encode alone are 1109 M and halation + grain 550 M (grain about 500 M of that on a photo with little glow); on a synthetic photo that glows everywhere halation costs about 130 M. In pass 1 the bare decode walk is 427 M and the whole analysis (energy, plane, three blurs) adds about 42 M.
+
+**Estimated body time (an estimate, not a measurement).** Scaling the body's own compute time by the instruction counts, at 10.6 ns (pass 1) and 10.2 ns (pass 2) per instruction: pass 1 compute 12.4 s -> **5.0 s**, pass 2 compute 33.9 s -> **16.9 s**, so about **22 s of compute** (was 46 s). Card time (was 3.0 + 3.0 + 4.0 s) is the open part: if the card is dominated by a fixed cost per 16 KB call, 64 KB requests cut it to roughly a third, if it is bandwidth bound it does not change. That gives **about 25 s (best case) to 32 s (no I/O gain) per photo, against 55-57 s**: a bit over 2x faster, not yet under 20 s. The model ignores cache effects (smaller tables and loops should help a little) and the new `-mtune`. The next body run's LOG.TXT line `card buffers N bytes each` and the card-read/write times show which case it is.
+
+**Host (x86, 18 MP, hook settings, best of 5):** develop 0.288 / 0.308 / 0.308 s -> 0.219 / 0.231 / 0.232 s (IMG_2298 / 2601 / 2660), pass 1 0.063-0.071 -> 0.040-0.046 s; plain round trip 0.140 -> 0.104 s. The x86 gain is small because x86 has fast division and 64-bit arithmetic: the ARM instruction count is what the work was aimed at.
+
+**Proof that nothing changed:**
+1. Round trip on the real files: `T3I_JPEG_DIRS=... make test-host` -> 68 Canon files byte-identical, flags 0.
+2. Old tool (the slice-3 binary) against the new one on 6 real photos, two settings each (the hook's look, and a heavy one: halation 1.0 / threshold 150 / radius 40 px, grain 5 / 2.5), plus halation-only and grain-only: all 14 outputs have the same md5. 88 more runs on synthetic JPEGs (4:4:4, 4:2:2, 4:2:0, restart markers, tiny, odd sizes, saturated white, noise; four settings each): same md5 or same error.
+3. `tests/host/test_codec_fast.c` runs a copy of the old halation code (`ref_halation.h`) and the old grain loop next to the new code on random blocks (three chroma layouts, all quantizer extremes, 1.3 M checks): identical coefficients. It also checks `isqrt32` against `sqrt` (exhaustive to 2^20) and the reciprocal division for every box window.
+4. ARM: the same bench run before and after gives the same hash (`fnv=cbb8dec7`, 5 915 632 bytes) for `IMG_9832.JPG`.
+5. QEMU, the camera build with the self-test on `IMG_9832.JPG` (copied to a card image as `IMG_0001.JPG`): `T3I_0001.JPG`, 5 914 150 bytes, md5 `a6fe55ef...` = what the new host tool writes = what the OLD host tool writes for the same settings. `djpeg -strict` says nothing, the original's md5 is unchanged. LOG.TXT: working memory 325 544 bytes (codec 45 608, plane 279 936), pass 1 617 ms, pass 2 1835 ms in QEMU's clock (meaningless for the body).
+
+**Not done, and why.** Under 20 s would need another third off the compute. What is left, in order of gain: (1) grain is 25 % of the instructions and is bounded by one random draw per coefficient (the xorshift and the four-byte sum are about 8 instructions, the rest of the loop another 15); a cheaper noise source changes the look, so it needs mbito's eyes, not a decision here. (2) Reading the file twice and decoding it twice is the design (no room for the coefficients): keeping the compressed file in Canon's big shoot memory would remove one card pass (3 s on the body now) but needs a new stub. (3) Bit-copying unchanged chroma blocks instead of decode + encode (about 20 % of the symbols) needs bit-exact DC predictor bookkeeping. (4) Halation's 14 divisions per MCU could use per-image reciprocals (about 80 M on a photo that glows everywhere).
+
+Memory on the camera: codec 45.6 KB (was 49.6 KB), halation plane 280 KB, plus the card buffers 2 x 64 KB and the first 16 KB (never freed; Canon's heap is shared with Canon). If the heap cannot give 64 KB the hook falls back to 32 or 16 KB and the log line says which.
+
 ## On-body test checklist (slice 3)
 
 Needs: the sacrificial body, a card with `AUTOEXEC.BIN` from this build, `T3IFILM/` and no `SAFE` file. mbito copies `AUTOEXEC.BIN` himself.
@@ -124,6 +171,33 @@ Needs: the sacrificial body, a card with `AUTOEXEC.BIN` from this build, `T3IFIL
 8. PC checks (Forge can do these from the copies): the original is byte-for-byte the file Canon wrote (compare with the copy of the shooting day, or with its CR2's embedded preview if both were kept); `djpeg -strict` decodes the developed file; the timing lines in LOG.TXT (`develop ...`) give pass 1, pass 2, card read, card write, total and the memory.
 9. Put the card back, power on again. Expect a normal boot, the overlay, the shooting screen. The developed file must still be on the card and Canon must still shoot normally. Pick Stock or any recipe once to see the menu is unharmed.
 10. Power-cycle test: start a develop again (it replaces `T3I_nnnn.JPG`) and **pull the battery about halfway** (a few seconds after SET). Put the battery back, power on: Canon boots stock-normal, the original `IMG_nnnn.JPG` is intact, and there may be a leftover `T3I_nnnn.PRT` that the next develop removes (it is never shown by Canon as a photo). Check the original on the PC again.
-11. Send back: LOG.TXT, the two JPEGs, and a line on what playback showed (step 6).
+11. Send back: LOG.TXT, the two JPEGs, and a line on what playback showed (step 6). Slice 4 adds one LOG line, `card buffers N bytes each`; with it and the card-read/write times we learn whether 64 KB requests helped (see Slice 4).
 
 If anything makes the camera hang or misbehave: pull the battery, remove the card, and put the camera back to stock with a card without our files; nothing was written to the camera itself.
+
+## Decision needed: how developed files are named so Canon playback can show them
+
+**Not built; mbito decides.** Slice 3 writes `T3I_nnnn.JPG` beside `IMG_nnnn.JPG`; on the body Canon's playback did not list it (the file is fine: it decodes on the PC, byte-identical to the host tool). Nothing in this section was checked on a camera except that one observation. Facts and guesses are marked.
+
+**What the rules say (DCF 2.0, CIPA DC-009 / JEITA CP-3461; the 600D follows it).** Pictures live in `DCIM/nnnXXXXX`: a 3-digit folder number 100-999 plus 5 characters from A-Z 0-9 `_`, e.g. `100CANON`. A file is 4 characters from the same set plus a 4-digit number 0001-9999 plus the extension, e.g. `IMG_0001.JPG`. Files that share the number in one folder are **one DCF object** (RAW+JPEG is the standard case); a folder holds up to 9999 objects. A reader may ignore anything that does not fit. Canon itself makes two prefixes: `IMG_` and `_MG_` (Adobe RGB). So `T3I_` is a legal DCF prefix, which means the name alone should not be the reason. (Facts above are from the standard's public description; I could not fetch the standard or the 600D manual from here, so the Canon-specific behaviour below is from memory of how EOS cameras behave and must be tested.)
+
+**Why `T3I_nnnn.JPG` was probably not listed** (three guesses, each testable):
+1. *Same number = same DCF object.* `T3I_9835.JPG` has the same number as `IMG_9835.JPG` in the same folder, so Canon's list (keyed by folder + number) may treat it as the same picture and show only one. If this is the cause, no prefix will ever work next to the original.
+2. *Stale list.* Canon builds its picture list when the card is mounted and updates it for files the camera itself writes; a file added behind its back may only appear after a power cycle / card-door open. Slice 3's test may not have power-cycled between develop and playback (I do not know).
+3. *The prefix.* The 600D has no custom file name feature (I believe), so it has only ever seen `IMG_` and `_MG_` from itself, but it displays other makers' cards (`DSC_`, `100NIKON`), so a foreign prefix alone should be fine.
+
+**Experiment that settles it (about 10 minutes, no firmware; Lady prepares a scratch card with mbito's OK).** Make one developed JPEG on the PC with the host tool from one T3i photo (`t3i-jpeg grain ...`), and copy it to the card as: P1 `DCIM/100CANON/T3I_9990.JPG`, P2 `DCIM/100CANON/_MG_9991.JPG`, P3 `DCIM/100CANON/IMG_9992.JPG` (control: if even this is not listed the test itself is flawed), P4 `DCIM/150T3IFM/T3I_9993.JPG` (separate DCF folder, a later number than the card's), and keep the slice-3 sibling `T3I_nnnn.JPG` next to its `IMG_nnnn.JPG`. Use numbers above the card's highest. Power the camera off, open the card door, power on, Playback: note which ones show. Then take **one photo** and note its folder and number (does Canon now shoot into `150T3IFM`, or jump its numbering after 9992?). Delete the probes afterwards; the camera's counter may stay advanced on that card. Reading: P3 only -> only exact Canon names work; P1 or P2 -> a fresh number in the same folder is enough (guess 1); sibling shows after the power cycle -> it was a stale list (guess 2); P4 shows -> a separate folder works.
+
+**Options**
+
+| | A. Sibling (slice 3) | B. Fresh number, same folder | C. Own DCF folder | D. Outside DCIM |
+|---|---|---|---|---|
+| Name | `DCIM/100CANON/T3I_9835.JPG` | `DCIM/100CANON/T3I_<free n>.JPG` | `DCIM/150T3IFM/T3I_9835.JPG` | `T3IFILM/DEV/T3I_9835.JPG` |
+| Canon playback | not listed (observed once) | listed if guess 1 holds | listed as its own folder if Canon accepts the folder | never |
+| Canon's numbering | untouched | **risk**: taking a number Canon will use later; `_FIO_CreateFile` does not check for an existing name (we found that in M3), so a collision could overwrite or double an entry. Safe only for gaps below Canon's highest number, which may not exist | **risk (unverified)**: Canon saves into the highest-numbered folder as far as I remember, so a folder above `100CANON` could receive the next photos; P4 + the shot tells | none |
+| Overwriting originals | no | no, if numbers are free | no | no |
+| Easy to tell original from developed | adjacent in file lists, same number | poor: developed picture sits at some other number; Canon's info screen shows folder-number, not the prefix | good: its own folder, name visible in Canon's folder selection and in file lists | best: nothing else in the folder |
+| PC import (Windows/macOS/Lightroom) | both files imported, sort next to each other | both imported, far apart | whole folder imported; the `T3I_` prefix keeps names from colliding with the originals | not picked up by DCIM importers; copy `T3IFILM/DEV` by hand (Lady's sync can do it) |
+| EXIF | the original's, byte for byte (date, Canon file-number tag), so apps group the pair | same | same | same |
+
+**Recommendation: D now, C only if the experiment allows it.** D cannot disturb Canon (no numbering, no folder, no overwrite risk, nothing to remember), keeps the originals and developed files visibly apart, and is a one-line change (another destination directory, same `.PRT` + rename logic). Its price is that Canon cannot show the result: to look at it on the camera we would need our own viewer (a later slice) or the PC. If mbito wants Canon playback, run the experiment first: if P4 shows and the test shot stays in `100CANON`, choose C (a developed copy of each photo in `DCIM/150T3IFM`, `T3I_` names, one folder for everything developed); only if P1/P2 show and P4 does not, consider B, and then only with a number allocator that uses gaps and never moves Canon's counter (probably not worth it). A is out unless the experiment says the stale list was the whole story, in which case it needs nothing but a power cycle.

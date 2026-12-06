@@ -14,8 +14,16 @@ void grain_init(grain_t *g, const jc_info *info, uint32_t seed, float strength, 
         float w = amp * fm_exp_neg(0.5f * k * k * r2);
         if (z == 0) w *= 0.5f;                              /* block-to-block brightness jitter: keep modest */
         float sq = strength * w / (float)q[z];              /* in quantized units */
-        g->sig[z] = (int32_t)(sq * (float)(1 << 24) / 147.8f + 0.5f);   /* 147.8 = std of sum of 4 bytes */
-        if (g->sig[z]) g->kmax = z;
+        float sg = sq * (float)(1 << 24) / 147.8f;                  /* 147.8 = std of sum of 4 bytes */
+        g->sig[z] = (int32_t)(sg + 0.5f);
+        /* |noise| <= 510 and the tone weight <= 256: below this the rounded change is always 0, so those coefficients
+         * need neither noise nor a clamp (same result as computing them) */
+        if (g->sig[z] >= 16449) g->kmax = z;
+        {   /* |r * tw| <= 510 * 256 < 2^18: a larger C means the same as 2^18 */
+            int32_t a = g->sig[z] < 0 ? -g->sig[z] : g->sig[z];
+            int32_t c = a ? (int32_t)(2147483647 / a) : 0x3FFFF;
+            g->quiet[z] = c > 0x3FFFF ? 0x3FFFF : c;
+        }
     }
 }
 
@@ -35,11 +43,18 @@ static void grain_block(const grain_t *g, int bx, int by, int16_t *b)
     int tw = 90 + (4 * p * (255 - p) / 255) * 166 / 255;    /* 90..256 */
     for (int z = 0; z <= g->kmax; z++) {
         s ^= s << 13; s ^= s >> 17; s ^= s << 5;            /* xorshift32 */
-        int r = (int)(s & 255) + (int)(s >> 8 & 255) + (int)(s >> 16 & 255) + (int)(s >> 24) - 510;
-        int64_t t = (int64_t)g->sig[z] * r * tw;            /* Q24 * Q8 */
-        int d = (int)((t + ((int64_t)1 << 31)) >> 32);
-        int v = b[z] + d, lim = z ? g->lim_ac : g->lim_dc;
-        b[z] = (int16_t)(v < -lim ? -lim : v > lim ? lim : v);
+        /* Irwin-Hall: the sum of the four bytes of s, in two 16-bit lanes and one multiply */
+        uint32_t l = (s & 0x00FF00FFu) + ((s >> 8) & 0x00FF00FFu);
+        int r = (int)((l * 0x10001u) >> 16) - 510;
+        int a = r * tw;
+        /* |sig * a| < 2^31 rounds to no change: that is most coefficients, decided without the 64-bit multiply */
+        if ((unsigned)(a + g->quiet[z]) <= 2u * (unsigned)g->quiet[z]) continue;
+        int d = (int)(((int64_t)g->sig[z] * a + ((int64_t)1 << 31)) >> 32);          /* Q24 * Q8 */
+        if (d) {
+            int v = b[z] + d, lim = z ? g->lim_ac : g->lim_dc;
+            if ((unsigned)(v + lim) > 2u * (unsigned)lim) v = v < 0 ? -lim : lim;     /* clamp (rare) */
+            b[z] = (int16_t)v;
+        }
     }
 }
 

@@ -18,7 +18,7 @@
 static struct { char path[64]; uint8_t *d; unsigned n; int used; } fs[NF];
 static struct { int f, pos, w; } hd[8];
 static char logbuf[40][200]; static int nlog;
-static int busy_rc, safe, alloc_ok, write_limit, rename_fail, read_fail_at;
+static int busy_rc, safe, alloc_ok, write_limit, rename_fail, read_fail_at, flush_fail;
 static unsigned fake_us;
 
 static int find(const char *p) { for (int i = 0; i < NF; i++) if (fs[i].used && !strcmp(fs[i].path, p)) return i; return -1; }
@@ -64,6 +64,9 @@ int plat_fwrite(void *h, const void *b, unsigned n)
     if (write_limit >= 0 && (int)fs[i].n + (int)n > write_limit) { int a = write_limit - (int)fs[i].n; if (a < 0) a = 0; fs[i].d = realloc(fs[i].d, fs[i].n + a + 1); memcpy(fs[i].d + fs[i].n, b, a); fs[i].n += a; return a; }
     fs[i].d = realloc(fs[i].d, fs[i].n + n + 1); memcpy(fs[i].d + fs[i].n, b, n); fs[i].n += n; return (int)n;
 }
+int plat_fflush(void *h) { (void)h; return flush_fail ? -1 : 0; }   /* the real card buffers writes: the last one can fail here */
+void plat_io_boost(void) {}
+unsigned plat_io_buf_size(void) { return 65536; }
 void plat_fclose(void *h) { ((__typeof__(hd[0]) *)h)->f = 0; }
 int plat_file_remove(const char *p) { int i = find(p); if (i >= 0) del(i); return 0; }
 int plat_file_rename(const char *a, const char *b) { int i = find(a); if (rename_fail || i < 0 || find(b) >= 0) return -1; snprintf(fs[i].path, 64, "%s", b); return 0; }
@@ -88,7 +91,7 @@ static void make_image(void)
 static void reset(void)
 {
     for (int i = 0; i < NF; i++) if (fs[i].used) del(i);
-    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = 0; read_fail_at = -1; read_fail_at = -1; alloc_ok = 1; write_limit = -1;
+    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = flush_fail = 0; read_fail_at = -1; read_fail_at = -1; alloc_ok = 1; write_limit = -1;
     put_file("B:/DCIM/100CANON/IMG_0003.JPG", srcimg, srclen);
     put_file(SRC, srcimg, srclen);
 }
@@ -161,6 +164,9 @@ static void a_full_card_leaves_no_partial_file(void)
     CHECK_EQ(tf_dev_run(), TF_DEV_WRITE); CHECK_EQ(files_named("B:/DCIM/100CANON/T3I_"), 0); CHECK(original_intact());
     reset(); rename_fail = 1;
     CHECK_EQ(tf_dev_run(), TF_DEV_WRITE); CHECK(original_intact());
+    reset(); flush_fail = 1;                                   /* the buffered tail is refused when it is flushed */
+    CHECK_EQ(tf_dev_run(), TF_DEV_WRITE);
+    CHECK_EQ(find(PRT), -1); CHECK_EQ(find(OUT), -1); CHECK(original_intact());
 }
 
 static void a_card_read_error_is_a_read_error_not_damage(void)

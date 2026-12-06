@@ -184,9 +184,9 @@ static int build_dtab(jc_dtab *t, const jc_hdef *h)
     for (int l = 1; l <= 16; l++) {
         t->valoff[l] = k - code;
         for (int j = 0; j < h->bits[l]; j++, code++, k++) {
-            if (l <= 9) {                                     /* fast lookup: every 9-bit prefix of this code */
-                int lo = (int)(code << (9 - l)), cnt = 1 << (9 - l);
-                if (lo + cnt > 512) return JC_ERR_FORMAT;
+            if (l <= JC_LOOK_BITS) {                          /* fast lookup: every prefix of this code */
+                int lo = (int)(code << (JC_LOOK_BITS - l)), cnt = 1 << (JC_LOOK_BITS - l);
+                if (lo + cnt > (1 << JC_LOOK_BITS)) return JC_ERR_FORMAT;
                 for (int q = 0; q < cnt; q++) t->look[lo + q] = (uint16_t)(l << 8 | h->val[k]);
             }
         }
@@ -207,12 +207,29 @@ int jc_dec_init(jc_dec *d, const jc_info *info, jc_in *in)
         if (info->dc_set[i] && build_dtab(&d->dc[i], &info->dc[i])) return JC_ERR_FORMAT;
         if (info->ac_set[i] && build_dtab(&d->ac[i], &info->ac[i])) return JC_ERR_FORMAT;
     }
+    for (int c = 0; c < info->ncomp; c++) { d->dct[c] = &d->dc[info->comp[c].td]; d->act[c] = &d->ac[info->comp[c].ta]; }
     return JC_OK;
 }
 
+/* Refill the bit buffer to 25..32 bits. The fast path takes bytes straight from the window; a 0xFF, the end of the
+ * window or of the file go through the careful loop below it. */
 static void fill(jc_dec *d)
 {
     jc_in *in = d->in;
+    if (!d->marker_hit && in->len - in->pos >= 8) {
+        const uint8_t *p = in->buf + in->pos;
+        uint32_t acc = d->acc; int nb = d->nb;
+        while (nb <= 24) {
+            unsigned b = *p;
+            if (b == 0xFF) {
+                if (p[1] != 0x00) break;                                         /* a marker: the slow loop decides */
+                p++;                                                             /* stuffed 0xFF: skip the 0x00 */
+            }
+            p++; acc = acc << 8 | b; nb += 8;
+        }
+        d->acc = acc; d->nb = nb; in->pos = (size_t)(p - in->buf);
+        if (nb > 24) return;
+    }
     while (d->nb <= 24) {
         unsigned b = 0;
         if (d->marker_hit) d->vz += 8;
@@ -244,48 +261,76 @@ static int seek_marker(jc_in *in)
     }
 }
 
-static unsigned getbits(jc_dec *d, int n)       /* 0 <= n <= 16 */
+/* Codes longer than the lookup: w is the next 16 bits. Returns length << 8 | symbol, or -1. */
+static int huff_slow(const jc_dtab *t, unsigned w)
 {
-    if (!n) return 0;
-    if (d->nb < n) fill(d);
-    d->nb -= n;
-    return (d->acc >> d->nb) & ((1u << n) - 1);
-}
-
-static int huff(jc_dec *d, const jc_dtab *t)
-{
-    if (d->nb < 16) fill(d);
-    unsigned w = (d->acc >> (d->nb - 16)) & 0xFFFF;
-    unsigned e = t->look[w >> 7];
-    if (e) { d->nb -= e >> 8; return e & 255; }
-    for (int l = 10; l <= 16; l++) {
+    for (int l = JC_LOOK_BITS + 1; l <= 16; l++) {
         int32_t c = (int32_t)(w >> (16 - l));
-        if (c <= t->maxcode[l]) { d->nb -= l; return t->val[t->valoff[l] + c]; }
+        if (c <= t->maxcode[l]) return l << 8 | t->val[t->valoff[l] + c];
     }
     return -1;
 }
 
-static int extend(unsigned v, int s) { return v < (1u << (s - 1)) ? (int)v - (int)(1u << s) + 1 : (int)v; }
+static inline __attribute__((always_inline)) int extend(unsigned v, int s) { return v < (1u << (s - 1)) ? (int)v - (int)(1u << s) + 1 : (int)v; }
 
-static int dec_block(jc_dec *d, int16_t *blk, const jc_dtab *dc, const jc_dtab *ac, int *pred)
+/* One block, bit buffer and read pointer kept in locals. mode: 0 = store the coefficients in blk, 1 = scan (no store,
+ * energy kept when q is set), 2 = skip (chroma: only the symbols are walked). Constant at every call site, so each
+ * use compiles to its own tight loop.
+ *
+ * REFILL adds 16 bits straight from the window when it can (two plain bytes, both inside the window); a 0xFF, the end of
+ * the window or of the file go through fill(), which knows about stuffing, markers and the end. */
+#define REFILL() do { \
+    if (p + 2 <= end && p[0] != 0xFF && p[1] != 0xFF) { acc = acc << 16 | (uint32_t)p[0] << 8 | p[1]; nb += 16; p += 2; } \
+    else { in->pos = (size_t)(p - in->buf); d->acc = acc; d->nb = nb; fill(d); acc = d->acc; nb = d->nb; \
+           p = in->buf + in->pos; end = in->buf + in->len; } \
+} while (0)
+#define NEED(n) do { if (nb < (n)) REFILL(); } while (0)
+
+static inline __attribute__((always_inline))
+int dec_block(jc_dec *d, int16_t *blk, const jc_dtab *dc, const jc_dtab *ac, int *pred, const uint16_t *q, uint64_t *e2out, int mode)
 {
-    memset(blk, 0, 64 * sizeof *blk);
-    int s = huff(d, dc);
-    if (s < 0 || s > 11) return JC_ERR_DATA;
-    int diff = s ? extend(getbits(d, s), s) : 0;
-    *pred += diff;
-    if (*pred < -32768 || *pred > 32767) return JC_ERR_DATA;
-    blk[0] = (int16_t)*pred;
-    for (int k = 1; k < 64;) {
-        int rs = huff(d, ac);
-        if (rs < 0) return JC_ERR_DATA;
-        int r = rs >> 4; s = rs & 15;
-        if (!s) { if (r == 15) { k += 16; if (k > 64) return JC_ERR_DATA; continue; } break; }
-        k += r;
-        if (k > 63) return JC_ERR_DATA;
-        blk[k++] = (int16_t)extend(getbits(d, s), s);
+    jc_in *in = d->in;
+    uint32_t acc = d->acc; int nb = d->nb;
+    const uint8_t *p = in->buf + in->pos, *end = in->buf + in->len;
+    uint64_t e2 = 0;
+    unsigned e; int s;
+    if (mode == 0) memset(blk, 0, 64 * sizeof *blk);
+    NEED(16);
+    e = dc->look[(acc >> (nb - JC_LOOK_BITS)) & ((1 << JC_LOOK_BITS) - 1)];
+    if (!e && (int)(e = (unsigned)huff_slow(dc, (acc >> (nb - 16)) & 0xFFFF)) < 0) goto bad;
+    nb -= (int)(e >> 8); s = (int)(e & 255);
+    if (s > 11) goto bad;
+    if (s) {
+        NEED(s);
+        nb -= s;
+        *pred += extend((acc >> nb) & ((1u << s) - 1), s);
     }
-    return d->nb < d->vz ? JC_ERR_DATA : JC_OK;           /* consumed bits that were never in the file */
+    if (*pred < -32768 || *pred > 32767) goto bad;
+    if (mode == 0) blk[0] = (int16_t)*pred;
+    for (int k = 1; k < 64;) {
+        NEED(16);
+        e = ac->look[(acc >> (nb - JC_LOOK_BITS)) & ((1 << JC_LOOK_BITS) - 1)];
+        if (!e && (int)(e = (unsigned)huff_slow(ac, (acc >> (nb - 16)) & 0xFFFF)) < 0) goto bad;
+        nb -= (int)(e >> 8);
+        int r = (int)(e >> 4) & 15; s = (int)e & 15;
+        if (!s) { if (r == 15) { k += 16; if (k > 64) goto bad; continue; } break; }
+        k += r;
+        if (k > 63) goto bad;
+        NEED(s);
+        nb -= s;
+        if (mode != 2) {
+            int v = extend((acc >> nb) & ((1u << s) - 1), s);
+            if (mode == 0) blk[k] = (int16_t)v;
+            if (q) { uint32_t c = (uint32_t)(v < 0 ? -v : v) * q[k]; e2 += (uint64_t)c * c; }
+        }
+        k++;
+    }
+    in->pos = (size_t)(p - in->buf); d->acc = acc; d->nb = nb;
+    *e2out = e2;
+    return nb < d->vz ? JC_ERR_DATA : JC_OK;              /* consumed bits that were never in the file */
+bad:
+    in->pos = (size_t)(p - in->buf); d->acc = acc; d->nb = nb;
+    return JC_ERR_DATA;
 }
 
 /* Drop the padding bits before a marker, noting anything unusual. */
@@ -300,21 +345,48 @@ static void align(jc_dec *d)
     d->acc = 0; d->nb = 0; d->vz = 0;
 }
 
+static int dec_restart(jc_dec *d)
+{
+    align(d);
+    jc_in *in = d->in;
+    if (!d->marker_hit && seek_marker(in)) d->flags |= JC_F_EXTRA_BYTES;   /* reader had not reached the marker yet */
+    if (in_need(in, 2) < 2 || in->buf[in->pos] != 0xFF || in->buf[in->pos + 1] != (0xD0 | (d->rst_next & 7))) return JC_ERR_DATA;
+    in->pos += 2; d->rst_next++; d->marker_hit = 0;
+    d->pred[0] = d->pred[1] = d->pred[2] = 0;
+    return JC_OK;
+}
+
 int jc_dec_mcu(jc_dec *d, int16_t blk[][64])
 {
     const jc_info *in = d->info;
+    uint64_t *e2 = ((jc_info *)(uintptr_t)in)->e2;          /* the decoder's side channel to the callbacks, see jpegc.h */
     if (in->restart_interval && d->mcu && d->mcu % in->restart_interval == 0) {
-        align(d);
-        jc_in *in = d->in;
-        if (!d->marker_hit && seek_marker(in)) d->flags |= JC_F_EXTRA_BYTES;   /* reader had not reached the marker yet */
-        if (in_need(in, 2) < 2 || in->buf[in->pos] != 0xFF || in->buf[in->pos + 1] != (0xD0 | (d->rst_next & 7))) return JC_ERR_DATA;
-        in->pos += 2; d->rst_next++; d->marker_hit = 0;
-        d->pred[0] = d->pred[1] = d->pred[2] = 0;
+        int rc = dec_restart(d);
+        if (rc) return rc;
     }
     for (int b = 0; b < in->nblk; b++) {
         int c = in->blk_comp[b];
-        int rc = dec_block(d, blk[b], &d->dc[in->comp[c].td], &d->ac[in->comp[c].ta], &d->pred[c]);
+        int rc = dec_block(d, blk[b], d->dct[c], d->act[c], &d->pred[c], c ? NULL : in->dqt[in->comp[0].tq], &e2[b], 0);
         if (rc) return rc;
+    }
+    d->mcu++;
+    return JC_OK;
+}
+
+int jc_dec_mcu_scan(jc_dec *d)
+{
+    const jc_info *in = d->info;
+    uint64_t *e2 = ((jc_info *)(uintptr_t)in)->e2;
+    if (in->restart_interval && d->mcu && d->mcu % in->restart_interval == 0) {
+        int rc = dec_restart(d);
+        if (rc) return rc;
+    }
+    for (int b = 0; b < in->nblk; b++) {
+        int c = in->blk_comp[b];
+        int rc = c ? dec_block(d, NULL, d->dct[c], d->act[c], &d->pred[c], NULL, &e2[b], 2)
+                   : dec_block(d, NULL, d->dct[c], d->act[c], &d->pred[c], in->dqt[in->comp[0].tq], &e2[b], 1);
+        if (rc) return rc;
+        d->dcv[b] = d->pred[c];
     }
     d->mcu++;
     return JC_OK;
@@ -371,32 +443,56 @@ static void putbits(jc_enc *e, unsigned v, int n)       /* n <= 16 */
 
 static void padbits(jc_enc *e) { if (e->nb) putbits(e, 0x7F, 8 - e->nb); }   /* pad with 1s */
 
-static int cat(int v) { unsigned a = (unsigned)(v < 0 ? -v : v); int s = 0; while (a) { s++; a >>= 1; } return s; }
+/* A block never needs more than this many bytes (63 x (16 + 10 bits) plus DC, doubled by stuffing). */
+#define BLOCK_MAX 1100
+
+/* Emit n <= 24 bits into locals acc/nb/out: no bounds checks, the caller made room for a whole block. */
+#define PUT(v, n) do { \
+    acc = acc << (n) | ((v) & ((1u << (n)) - 1)); nb += (n); \
+    while (nb >= 8) { nb -= 8; unsigned b_ = (acc >> nb) & 0xFF; *out++ = (uint8_t)b_; if (b_ == 0xFF) *out++ = 0; } \
+} while (0)
+
+typedef uint32_t __attribute__((may_alias)) u32a;
 
 static int enc_block(jc_enc *e, const int16_t *blk, int td, int ta, int *pred)
 {
+    if (e->n + BLOCK_MAX > sizeof e->buf) flushbuf(e);
+    uint32_t acc = e->acc; int nb = e->nb; uint8_t *out = e->buf + e->n;
+    const uint16_t *dcc = e->dccode[td], *ac_code = e->accode[ta];
+    const uint8_t *dcl = e->dclen[td], *acl = e->aclen[ta];
+    int rc = JC_OK;
     int diff = blk[0] - *pred;
     if (diff > 2047) diff = 2047; else if (diff < -2047) diff = -2047;   /* callbacks may push DC far; keep it codable */
     *pred += diff;
-    int s = cat(diff);
-    if (s > 11 || !e->dclen[td][s]) return JC_ERR_DATA;
-    putbits(e, e->dccode[td][s], e->dclen[td][s]);
-    if (s) putbits(e, (unsigned)(diff < 0 ? diff - 1 : diff), s);
-    int run = 0;
-    for (int k = 1; k < 64; k++) {
+    int s = diff ? 32 - __builtin_clz((unsigned)(diff < 0 ? -diff : diff)) : 0;
+    if (s > 11 || !dcl[s]) { rc = JC_ERR_DATA; goto done; }
+    if (s && dcl[s] + s <= 24) PUT(((unsigned)dcc[s] << s) | ((unsigned)(diff < 0 ? diff - 1 : diff) & ((1u << s) - 1)), dcl[s] + s);
+    else { PUT(dcc[s], dcl[s]); if (s) PUT((unsigned)(diff < 0 ? diff - 1 : diff), s); }
+    int run = 0, last = 63;                               /* last = index of the final non-zero coefficient (0 if none) */
+    const u32a *w = (const u32a *)blk;
+    if (!((uintptr_t)blk & 3)) {                          /* callers' arrays are word aligned in practice, not by contract */
+        int g = 7;
+        while (g > 0 && !(w[g * 4] | w[g * 4 + 1] | w[g * 4 + 2] | w[g * 4 + 3])) g--;   /* 8 coefficients per test */
+        last = g * 8 + 7;
+    }
+    while (last > 0 && !blk[last]) last--;
+    for (int k = 1; k <= last; k++) {
         int v = blk[k];
         if (!v) { run++; continue; }
-        while (run > 15) { if (!e->aclen[ta][0xF0]) return JC_ERR_DATA; putbits(e, e->accode[ta][0xF0], e->aclen[ta][0xF0]); run -= 16; }
-        s = cat(v);
-        if (s > 10) return JC_ERR_DATA;
-        int rs = run << 4 | s;
-        if (!e->aclen[ta][rs]) return JC_ERR_DATA;
-        putbits(e, e->accode[ta][rs], e->aclen[ta][rs]);
-        putbits(e, (unsigned)(v < 0 ? v - 1 : v), s);
+        while (run > 15) { if (!acl[0xF0]) { rc = JC_ERR_DATA; goto done; } PUT(ac_code[0xF0], acl[0xF0]); run -= 16; }
+        unsigned a = (unsigned)(v < 0 ? -v : v);
+        s = 32 - __builtin_clz(a);
+        if (s > 10) { rc = JC_ERR_DATA; goto done; }
+        int rs = run << 4 | s, l = acl[rs];
+        if (!l) { rc = JC_ERR_DATA; goto done; }
+        if (l + s <= 24) PUT(((unsigned)ac_code[rs] << s) | ((unsigned)(v < 0 ? v - 1 : v) & ((1u << s) - 1)), l + s);
+        else { PUT(ac_code[rs], l); PUT((unsigned)(v < 0 ? v - 1 : v), s); }
         run = 0;
     }
-    if (run) { if (!e->aclen[ta][0]) return JC_ERR_DATA; putbits(e, e->accode[ta][0], e->aclen[ta][0]); }
-    return JC_OK;
+    if (last < 63) { if (!acl[0]) { rc = JC_ERR_DATA; goto done; } PUT(ac_code[0], acl[0]); }
+done:
+    e->acc = acc; e->nb = nb; e->n = (size_t)(out - e->buf);
+    return rc;
 }
 
 int jc_enc_mcu(jc_enc *e, int16_t blk[][64])

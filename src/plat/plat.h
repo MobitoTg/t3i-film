@@ -200,10 +200,18 @@ int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void 
 void *plat_fopen_r(const char *path);
 void *plat_fopen_w(const char *path);
 /* Bytes read (fills n unless the file ends; 0 at the end, negative on error) / written (less than n on error, e.g. card full).
- * Both go through a DMA-safe staging buffer: Canon's file calls bypass the data cache, so any buffer may be passed. */
+ * Both go through a DMA-safe buffer (Canon's file calls bypass the data cache, so any buffer may be passed) that reads
+ * ahead and writes behind in big pieces: a write error can therefore show up in a LATER plat_fwrite or in plat_fflush. */
 int plat_fread(void *h, void *buf, unsigned n);
 int plat_fwrite(void *h, const void *buf, unsigned n);
+/* Send everything still buffered to the card. 0 if all of it was written. Call before closing a file you wrote. */
+int plat_fflush(void *h);
 void plat_fclose(void *h);
+/* Give streamed files big (64 KB) buffers if Canon's heap can spare them (16 KB otherwise). Call once the working
+ * memory is allocated, before the main passes. Safe to call again. */
+void plat_io_boost(void);
+/* The smaller of the two file buffers now, in bytes (for the log). */
+unsigned plat_io_buf_size(void);
 /* Rename; 0 on success. Canon's rename does not overwrite: remove the target first. */
 int plat_file_rename(const char *from, const char *to);
 /* Like plat_dir_list, but for sub-directories (names as Canon gives them, e.g. "100CANON"). */

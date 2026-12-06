@@ -11,6 +11,7 @@
 typedef struct {
     uint32_t seed;
     int32_t sig[64];        /* per zigzag coefficient: std dev in quantized units, Q24 / Irwin-Hall std */
+    int32_t quiet[64];      /* C = (2^31-1)/|sig| (capped): |r * tone weight| <= C rounds to no change */
     int kmax;               /* last zigzag index with non-zero sigma */
     int dc_q;               /* luma DC quantizer, to read the block's tone from its DC */
     int16_t lim_dc, lim_ac;

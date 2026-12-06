@@ -63,6 +63,9 @@ typedef struct {
     uint8_t  nblk;          /* blocks per MCU */
     uint8_t  blk_comp[JC_MAX_BLK], blk_dx[JC_MAX_BLK], blk_dy[JC_MAX_BLK];
     uint8_t  hmax, vmax;
+    /* Written by the decoder for every MCU it returns and read by the callbacks (halation): for each luma block of
+     * that MCU, the sum over its AC coefficients of (coefficient * quantizer)^2. Not part of the parsed file. */
+    uint64_t e2[JC_MAX_BLK];
 } jc_info;
 
 extern const uint8_t jc_zigzag[64];     /* zigzag index -> natural (row*8+col) index */
@@ -72,7 +75,8 @@ extern const uint8_t jc_zigzag[64];     /* zigzag index -> natural (row*8+col) i
 int jc_parse(jc_info *info, jc_in *in);
 
 /* ---- decoder ---- */
-typedef struct { uint16_t look[512]; int32_t maxcode[18]; int32_t valoff[17]; const uint8_t *val; uint8_t ok; } jc_dtab;
+#define JC_LOOK_BITS 8   /* 97% of Canon's AC symbols are at most 8 bits; a small table also stays in the 8 KB data cache */
+typedef struct { uint16_t look[1 << JC_LOOK_BITS]; int32_t maxcode[18]; int32_t valoff[17]; const uint8_t *val; uint8_t ok; } jc_dtab;
 
 typedef struct {
     const jc_info *info;
@@ -82,7 +86,9 @@ typedef struct {
     int marker_hit;
     int pred[3];
     uint32_t mcu, rst_next;
+    int32_t dcv[JC_MAX_BLK];    /* jc_dec_mcu_scan: absolute DC of each block of the MCU */
     jc_dtab dc[4], ac[4];
+    const jc_dtab *dct[3], *act[3];     /* the tables of each component, resolved once */
     unsigned flags;
 } jc_dec;
 
@@ -92,6 +98,9 @@ typedef struct {
 
 int jc_dec_init(jc_dec *d, const jc_info *info, jc_in *in);   /* in: positioned at the first entropy byte */
 int jc_dec_mcu(jc_dec *d, int16_t blk[][64]);        /* next MCU in scan order */
+/* Same walk, but only what an analysis pass needs: no coefficients are stored. Fills d->dcv[] (absolute DC of every
+ * block) and info->e2[] (luma AC energy); chroma AC data is skipped, not decoded. Same errors as jc_dec_mcu. */
+int jc_dec_mcu_scan(jc_dec *d);
 /* After the last MCU: moves the input to the marker that ends the scan (start of the trailer). */
 int jc_dec_finish(jc_dec *d);
 
@@ -117,7 +126,7 @@ typedef void (*jc_mcu_cb)(void *ctx, const jc_info *info, int mx, int my, int16_
 typedef struct { unsigned flags; size_t scan_in_len; } jc_stats;
 
 /* All state of one run (about 50 KB). Callers allocate it (the camera task stack is too small for it). */
-typedef struct { jc_info info; jc_in in; jc_dec dec; jc_enc enc; int16_t blk[JC_MAX_BLK][64]; } jc_work;
+typedef struct { jc_info info; jc_in in; jc_dec dec; jc_enc enc; int16_t blk[JC_MAX_BLK][64] __attribute__((aligned(4))); } jc_work;
 
 /* Headers only: fills w->info. For setting up the passes before the real run. */
 int jc_parse_stream(jc_work *w, jc_read rd, void *rctx);

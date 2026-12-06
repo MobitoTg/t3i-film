@@ -99,8 +99,9 @@ $(BUILD)/%.o: src/plat/%.c $(BUILD)/gitid.stamp | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 $(BUILD)/%.o: src/app/%.c $(BUILD)/gitid.stamp | $(BUILD)
 	$(CC) $(CFLAGS) $(APP_INC) -c -o $@ $<
+# The codec is the hot code of the develop passes: -O2 there (the rest of the payload stays -Os for size).
 $(BUILD)/%.o: src/codec/%.c $(BUILD)/gitid.stamp | $(BUILD)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(subst -Os,-O2 -mtune=arm946e-s,$(CFLAGS)) -c -o $@ $<
 $(BUILD)/stubs.o: $(PLATFORM_DIR)/stubs.S | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 

@@ -218,6 +218,7 @@ int tf_dev_run(void)
         }
         plane = a; plane_cells = cells;
     }
+    plat_io_boost();                                   /* big card buffers, now that the working memory is ours */
     int num = 0;
     for (int i = 4; i < 8; i++) num = num * 10 + (best_file[i] - '0');
 
@@ -233,6 +234,8 @@ int tf_dev_run(void)
     p = tf_put_str(p, " bytes (codec "); p = tf_put_int(p, (int)sizeof *wk);
     p = tf_put_str(p, ", halation plane "); p = tf_put_int(p, (int)plane_cells); tf_put_str(p, ")");
     dlog("start ", line);
+    p = tf_put_str(line, "card buffers "); p = tf_put_int(p, (int)plat_io_buf_size()); tf_put_str(p, " bytes each (read-ahead and write-behind)");
+    dlog(line, 0);
 
     /* pass 1: halation analysis */
     unsigned t1 = now_us();
@@ -263,6 +266,11 @@ int tf_dev_run(void)
     unsigned t3 = now_us();
     rd_off = 0; rd_failed = 0;
     rc = jc_process(wk, rd_cb, &rd, combo_mcu, &cb, wr_cb, &wr, &st);
+    if (!wr.failed) {                                  /* the card write is behind: this is where the last of it happens */
+        unsigned tf0 = now_us();
+        if (plat_fflush(wr.h) != 0) wr.failed = 1;
+        io_write_us += now_us() - tf0;
+    }
     plat_fclose(rd.h);
     plat_fclose(wr.h);
     unsigned t4 = now_us();
