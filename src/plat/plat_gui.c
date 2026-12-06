@@ -86,3 +86,77 @@ int plat_display_on(void)
     struct state_object *s = DISPLAY_STATEOBJ;
     return s != NULL && s->current_state != 0;
 }
+
+/* --- Button hook -------------------------------------------------------------------------
+ * Same mechanism as ML's gui.c / init.c: a task-dispatch hook swaps the entry point of Canon's
+ * gui_main_task for our copy of its loop, which offers every button event (type 0) to the app
+ * first. Everything the app does not consume goes to Canon's own handler exactly as before.
+ * Only the 600D (old DryOS, DIGIC 4) layout is handled. */
+
+extern void gui_main_task(void);
+extern void gui_init_end(void);
+extern void task_trampoline(struct task *);
+extern void (*task_dispatch_hook)();
+
+struct gui_main_struct_600d {   /* offsets from ML gui.c; only the two we use */
+    uint32_t pad0[3];
+    uint32_t counter;           /* 0x0c */
+    uint32_t pad1[8];
+    struct msg_queue *msg_queue;/* 0x30 */
+};
+extern struct gui_main_struct_600d gui_main_struct;
+
+static int (*button_cb)(int code);
+static int hook_done;
+
+void plat_on_button(int (*cb)(int code))
+{
+    button_cb = cb;
+}
+
+static void tf_gui_main_task(void)
+{
+    struct event *event = NULL;
+    void *funcs[GMT_NFUNCS];
+    memcpy(funcs, (void *)GMT_FUNCTABLE, 4 * GMT_NFUNCS);
+
+    gui_init_end();
+
+    for (;;) {
+        msg_queue_receive(gui_main_struct.msg_queue, &event, 0);
+        gui_main_struct.counter--;
+        if (event == NULL)
+            continue;
+
+        int type = event->type;
+        if (type == 0 && button_cb != NULL && button_cb(event->param))
+            continue;           /* consumed: Canon never sees it */
+        if (type < 0 || type >= GMT_NFUNCS)
+            continue;
+        void (*f)(struct event *) = funcs[type];
+        if (f != NULL)
+            f(event);
+    }
+}
+
+/* Runs inside Canon's task dispatcher on every task switch: keep it tiny. */
+static void tf_task_dispatch_hook(struct context **p_context_old)
+{
+    if (hook_done)
+        return;
+    struct task *next = *(struct task **)HIJACK_TASK_ADDR;
+    if (!next || !p_context_old || !*p_context_old)
+        return;
+    /* only a task that is just starting, via the trampoline */
+    if ((*p_context_old)->pc != (uint32_t)task_trampoline)
+        return;
+    if (next->entry == (void *)gui_main_task) {
+        next->entry = (void *)tf_gui_main_task;
+        hook_done = 1;
+    }
+}
+
+void plat_gui_hook_install(void)
+{
+    task_dispatch_hook = (void (*)())tf_task_dispatch_hook;
+}

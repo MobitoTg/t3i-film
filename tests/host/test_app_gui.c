@@ -5,6 +5,7 @@
 
 #define VERSION "testhash"
 #include "../../src/app/main.c"
+#include "../../src/app/ui.c"
 #include "fake_plat.h"
 
 static void reset(void)

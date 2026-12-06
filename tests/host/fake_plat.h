@@ -1,6 +1,9 @@
 /* Fake plat layer for the app tests: a tiny card, a call log, and a scriptable Canon GUI.
  * Include after main.c. The GUI starts idle with the display on; set on_sleep to change it
  * (it runs at every plat_sleep, i.e. once per 100 ms tick). */
+static int nui;
+static char ui_log[16][96];
+static int alloc_ok = 1, blits, saves, restores;
 static int has_boot, has_safe, ticks, mkdirs, texts, logs, screen_up, logs_gui;
 static char last_log[128], last_text[64], gui_log[8][64];
 
@@ -26,14 +29,26 @@ int plat_log_append(const char *p, const char *l)
         logs_gui++;
         return 0;
     }
+    if (!strncmp(l, "trash", 5) || !strncmp(l, "menu", 4) || !strncmp(l, "ui ", 3) || !strncmp(l, "button", 6)) {
+        if (nui < 16) snprintf(ui_log[nui], 96, "%s", l);
+        nui++;
+        return 0;
+    }
     logs++;
     snprintf(last_log, sizeof last_log, "%s", l);
     return 0;
 }
 int plat_screen_ready(void) { return screen_up; }
-void plat_text(int x, int y, int c, int s, const char *t)
+static unsigned char fake_fb[PLAT_SCREEN_W * PLAT_SCREEN_H];
+void *plat_alloc(unsigned n) { (void)n; return alloc_ok ? (void *)fake_fb : 0; }
+void plat_bmp_blit(const unsigned char *s, int x, int y, int w, int h, int z) { (void)s; (void)x; (void)y; (void)w; (void)h; (void)z; blits++; }
+void plat_bmp_save(unsigned char *d, int x, int y, int w, int h) { (void)d; (void)x; (void)y; (void)w; (void)h; saves++; }
+void plat_bmp_restore(const unsigned char *s, int x, int y, int w, int h) { (void)s; (void)x; (void)y; (void)w; (void)h; restores++; }
+static int (*button_cb)(int);
+void plat_on_button(int (*cb)(int)) { button_cb = cb; }
+void plat_text_to(unsigned char *b, int x, int y, int c, int s, const char *t)
 {
-    (void)x; (void)y; (void)c; (void)s;
+    (void)b; (void)x; (void)y; (void)c; (void)s;
     if (texts < 64) draw_at[texts] = ticks;
     texts++;
     snprintf(last_text, sizeof last_text, "%s", t);

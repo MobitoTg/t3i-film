@@ -71,6 +71,34 @@ int plat_gui_mode(void);
 /* 1 if Canon's display is on (ML DISPLAY_IS_ON), 0 if it is blanked. */
 int plat_display_on(void);
 
+/* --- Off-screen drawing (M2 slice 2). Buffers are 720x480 bytes, one palette index per pixel. --- */
+#define PLAT_SCREEN_W 720
+#define PLAT_SCREEN_H 480
+
+/* Canon heap memory, or NULL. Never freed (we keep it for the whole session). Call from our own task. */
+void *plat_alloc(unsigned size);
+
+/* plat_text, but into a 720x480 off-screen buffer instead of Canon's VRAM. */
+void plat_text_to(unsigned char *buf, int x, int y, int color, int scale, const char *text);
+
+/* Copy the w*h rectangle at (x,y) from a 720x480 buffer into Canon's bitmap VRAM, clipped to the
+ * visible window. With skip_zero, buffer pixels of 0 (not drawn) leave Canon's pixel alone. */
+void plat_bmp_blit(const unsigned char *src, int x, int y, int w, int h, int skip_zero);
+
+/* Copy that rectangle out of Canon's VRAM into a tightly packed w*h buffer, and back. */
+void plat_bmp_save(unsigned char *dst, int x, int y, int w, int h);
+void plat_bmp_restore(const unsigned char *src, int x, int y, int w, int h);
+
+/* --- Buttons. --- */
+#define PLAT_BTN_MENU  6     /* BGMT_MENU */
+#define PLAT_BTN_TRASH 0xD   /* BGMT_TRASH: one event per press, no release event on the 600D */
+
+/* Button hook. cb(code) runs in Canon's gui_main_task for every button event, BEFORE Canon
+ * sees it, so it must return fast and never block or touch the card. It returns 1 to consume
+ * the event (Canon never sees it) or 0 to pass it on untouched. Set once; NULL (the default)
+ * passes everything. */
+void plat_on_button(int (*cb)(int code));
+
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);
 

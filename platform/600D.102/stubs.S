@@ -59,5 +59,16 @@ NSTUB(0xFF05BD4C,  prop_register_slave)                     // called by"GUI_Reg
 /** Screen **/
 NSTUB(   0x1DB6C,  bmp_vram_info)
 
+/** Button hook (plat_gui.c): replace Canon's gui_main_task, as ML's gui.c does **/
+NSTUB(    0x193C,  task_dispatch_hook)
+NSTUB(0xFF07E3F4,  task_trampoline)
+NSTUB(0xFF02156C,  gui_main_task)                           // message at 0x30, counter at 0x0c
+NSTUB(    0x1C38,  gui_main_struct)                         // in gui_main_task
+NSTUB(0xFF021F78,  gui_init_end)                            // EndGuiInit
+NSTUB(0xFF1F5A54,  msg_queue_receive)
+
+/** Memory (plat_alloc: the off-screen buffer) **/
+NSTUB(0xFF0723F0, _AllocateMemory)                          // "[MEM] NG AllocateMemory"
+
 /** Misc **/
 NSTUB(0xFF1F94BC,  vsnprintf)

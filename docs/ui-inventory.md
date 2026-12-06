@@ -12,7 +12,7 @@ How to use: every item has an ID. Design must cover every ID; QA tests against e
 - R3. Canon owns: Av/Tv/M/P/auto modes, flash, self-timer, video, playback, MENU, Q screen. We never replace them; we stand aside.
 - R4. Our UI never takes over exposure. Suggested exposure compensation (vision.md) is a hint only.
 - R5. Never lag the shooting. Our UI must never delay half-press, shutter, or the next shot. If our redraw would compete with Canon, we skip our redraw.
-- R6. We claim ONE button to open our UI while shooting: placeholder **OUR-KEY** (D5, undecided). Everything else passes through to Canon. When our UI is closed, every other button is Canon's.
+- R6. We claim ONE button to open our UI while shooting: **OUR-KEY = Trash** (D5, decided: a plain press, consumed only while shooting; in playback and Canon dialogs Trash stays Canon's erase). Everything else passes through to Canon. When our UI is closed, every other button is Canon's.
 - R7. Our UI is hidden over HDMI and while any Canon dialog is up.
 - R8. No grain/halation/vignette on video, ever; the UI must not imply it.
 

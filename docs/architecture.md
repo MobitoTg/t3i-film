@@ -158,7 +158,7 @@ SD card (FAT32, bootable bytes)          Camera RAM (DryOS)
 - **Events (buttons):**
   - On DIGIC 4, Canon's `gui_main_task` reads `gui_main_struct.msg_queue` and dispatches through a function table (`GMT_FUNCTABLE 0xff56dccc`, 7 entries).
   - ML replaces the task at boot with a copy that calls its button handler first. Our `plat` does the same: our handler returns *consume* or *pass*.
-  - Rule: when our UI is closed we pass everything except the one button we claim to open it (D5).
+  - Rule: when our UI is closed we pass everything except the one button we claim to open it (D5: Trash, 0xD, and only where drawing is allowed; elsewhere Canon gets it). While open we consume Trash and MENU (both close it) and nothing else. Implemented in M2 slice 2: `plat_gui.c` swaps in `tf_gui_main_task` through a task-dispatch hook (ML's init.c mechanism; stubs `task_dispatch_hook`, `gui_main_task`, `gui_main_struct`, `gui_init_end`, `msg_queue_receive`, `task_trampoline`), the callback is `tf_ui_button` in `src/app/ui.c`, and the decision runs in the gui task while all logging and drawing happen in `tf_ui`. The 600D has no Trash release event. With `T3IFILM/SAFE` the replaced task still runs but no callback is registered, so every event passes (the swap happens before the card is readable).
   - The shutter is never consumed. Half-shutter (0x48) is observed only.
 - **Timers:** `msleep` is the minimum delay (20 ms, `MIN_MSLEEP`). Redraw scheduling uses a 100 ms tick in `tf_ui`.
 
@@ -168,7 +168,7 @@ SD card (FAT32, bootable bytes)          Camera RAM (DryOS)
   1. **Viewfinder shooting (the main film-camera case).** The LCD shows Canon's shooting-info screen. That screen is all bitmap, so we can cover it fully with an opaque "film camera" screen. We redraw after any change to the relevant exposure or recipe properties, and after Canon GUI events that repaint it.
   2. **Live view.** The overlay is drawn over the YUV live image. Canon's own LV overlays (bottom bar, AF box and so on) share the same buffer.
 - **Flicker control:**
-  - Draw into an off-screen 720x480 byte buffer, then copy the dirty rectangles into VRAM.
+  - Draw into an off-screen 720x480 byte buffer, then copy the dirty rectangles into VRAM. Implemented in M2 slice 2 (`ui.c`; `plat_bmp_blit` clips to the visible window and skips buffer pixels of 0 so the overlay leaves Canon's pixels alone). The 345,600-byte buffer comes from Canon's heap (`_AllocateMemory`): ML's own region is only about 60 KB, so a static array would overrun it. The placeholder panel (480x240, centred) saves the VRAM beneath it and restores it on close, because Canon does not repaint its shooting screen by itself.
   - Redraw on Canon's refresh events (`GMT_LOCAL_DIALOG_REFRESH_LV 0x34`, `GMT_OLC_INFO_CHANGED 0x61`).
   - While a Canon dialog (MENU, Q, PLAY, review) is active, or the display is off, our overlay stays hidden. Implemented in M2 slice 1 (`plat_gui.c`, `tf_should_draw` in `src/app/main.c`), with ML's own signals on the 600D: `PROP_GUI_STATE 0x80020000` (a property slave), `CURRENT_GUI_MODE` (`*(int*)0x3ef4`) and `DISPLAY_IS_ON` (`DISPLAY_STATEOBJ` at 0x2480, `current_state != 0`). We draw only when gui_state is 0, gui mode is 0 and the display is on; `tf_ui` polls every 100 ms.
   - ML's `canon_gui_disable_front_buffer()` / `WINSYS_BMP_DIRTY_BIT_NEG (0xad80+0x2C)` trick redirects Canon's drawing while ML's menu is open. We implement our own equivalent for our full-screen menus, as an M2 spike.
