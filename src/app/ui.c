@@ -38,7 +38,7 @@ static volatile int restore_ok;    /* closing under Canon's own steam must not p
 static int panel_drawn, since, drawn_sel, suppressed;
 
 /* --- button events: single producer (gui task), single consumer (tf_ui task) --- */
-enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_MENU_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW, EV_KEY };
+enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW, EV_KEY };
 struct ev { int kind, gs, gm, on; };
 #define RING 16
 static struct ev ring[RING];
@@ -119,12 +119,6 @@ int tf_ui_button(int code)
     /* Menu is open from here on, and this is a user button other than Trash. */
     if (!ours)
         return 0;                       /* Canon owns the screen; the tick closes us */
-    if (code == PLAT_BTN_MENU) {
-        ui_open = 0;
-        restore_ok = 1;
-        push(EV_MENU_CLOSE, gs, gm, on);
-        return 1;
-    }
     if (code == PLAT_BTN_UP || code == PLAT_BTN_DOWN) {
         int d = code == PLAT_BTN_UP ? -1 : 1, n = sel + d;
         if (n >= 0 && n < N_ROWS)
@@ -194,7 +188,7 @@ static void draw_screen(void)
     fb_text(ROW_X, 30, PLAT_COLOR_WHITE, 5, "t3i-film");
     fb_text(ROW_X, 90, PLAT_COLOR_WHITE, 2, VERSION);
     draw_rows();
-    fb_text(ROW_X, 420, PLAT_COLOR_WHITE, 2, "Up/Down: move  TRASH or MENU: close");
+    fb_text(ROW_X, 420, PLAT_COLOR_WHITE, 2, "Up/Down: move  TRASH: close");
     fb_flush();
 }
 
@@ -276,7 +270,6 @@ static void drain_log(void)
         switch (e.kind) {
         case EV_OPEN:         log_line("trash consume (open)", &e); break;
         case EV_TRASH_CLOSE:  log_line("trash consume (close)", &e); break;
-        case EV_MENU_CLOSE:   log_line("menu consume (close)", &e); break;
         case EV_PASS:         log_line("trash pass", &e); break;
         case EV_CANON_CLOSE:  log_line("button pass, canon owns screen", &e); break;
         case EV_KEY: {

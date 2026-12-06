@@ -1,5 +1,5 @@
 /* Trash-button gating: open only where slice 1 allows drawing, consume only then,
- * close on Trash or MENU, never consume anything else, and give the screen back to Canon. */
+ * close on Trash only (MENU is a consumed no-op while open), never consume anything else, and give the screen back to Canon. */
 #include <string.h>
 #include "t3i_test.h"
 
@@ -77,21 +77,20 @@ static void trash_again_closes_and_restores(void)
     CHECK(tf_ui_is_open());
 }
 
-static void menu_closes_only_when_open(void)
+static void menu_passes_when_closed_and_is_a_consumed_noop_when_open(void)
 {
     reset();
     CHECK_EQ(button_cb(MENU), 0);              /* closed: Canon's menu opens as usual */
     CHECK_EQ(nui, 0);
     button_cb(TRASH); tick();
-    CHECK_EQ(button_cb(MENU), 1);
+    CHECK_EQ(button_cb(MENU), 1);              /* open: swallowed, press ... */
+    CHECK(tf_ui_is_open());
+    CHECK(suppress_on);
     tick();
-    CHECK_EQ(restores, 1);
-    CHECK(!strncmp(ui_log[3], "menu consume (close)", 20));
-    CHECK(!suppress_on);
+    CHECK_EQ(restores, 0);
+    CHECK(tf_ui_is_open());                    /* ... and it does not close us */
 }
 
-/* Closed: only Trash is ours. Open: every user button (press AND release, whatever it is) is
- * swallowed; the shutter (half and full, press and release) and system events always pass. */
 static void closed_passes_every_button_open_consumes_every_user_button(void)
 {
     reset();
@@ -101,8 +100,8 @@ static void closed_passes_every_button_open_consumes_every_user_button(void)
     CHECK_EQ(nui, 0);
     button_cb(TRASH); tick();
     for (int c = 0; c < PLAT_BTN_SYSTEM_MIN; c++) {
-        if (c == TRASH || c == MENU)
-            continue;                          /* those two close the menu */
+        if (c == TRASH)
+            continue;                          /* the only key that closes the menu */
         CHECK_EQ(button_cb(c), 1);             /* Left, Right, SET, Q, INFO, DISP, ISO, PLAY, zoom, dial... */
     }
     CHECK(tf_ui_is_open());                    /* none of them leaves the menu, PLAY included */
@@ -229,20 +228,19 @@ static void arrows_pass_when_canon_owns_the_screen(void)
 /* Suppress and restore always pair, whichever way we close. */
 static void suppress_pairs_with_restore_on_every_close_path(void)
 {
-    for (int path = 0; path < 5; path++) {
+    for (int path = 0; path < 4; path++) {
         reset();
         button_cb(TRASH); tick();
         CHECK(suppress_on);
         if (path == 0) button_cb(TRASH);
-        if (path == 1) button_cb(MENU);
-        if (path == 2) canon(1, 1, 1);         /* PLAY, seen by the tick */
-        if (path == 3) canon(0, 0, 0);         /* display off */
-        if (path == 4) { CHECK_EQ(button_cb(PLAT_BTN_FULLSHUTTER), 0); CHECK(!suppress_on); }  /* Canon draws its review at once */
+        if (path == 1) canon(1, 1, 1);         /* PLAY, seen by the tick */
+        if (path == 2) canon(0, 0, 0);         /* display off */
+        if (path == 3) { CHECK_EQ(button_cb(PLAT_BTN_FULLSHUTTER), 0); CHECK(!suppress_on); }  /* Canon draws its review at once */
         tick();
         CHECK(!suppress_on);
         CHECK_EQ(suppress_calls, 1);
         CHECK(unsuppress_calls >= 1);
-        CHECK_EQ(restores, path <= 1 ? 1 : 0); /* only our own close paints Canon's old screen back */
+        CHECK_EQ(restores, path == 0 ? 1 : 0); /* only our own close paints Canon's old screen back */
     }
 }
 
@@ -278,7 +276,7 @@ int main(void)
     RUN(opens_and_consumes_on_idle_screen);
     RUN(passes_everywhere_else);
     RUN(trash_again_closes_and_restores);
-    RUN(menu_closes_only_when_open);
+    RUN(menu_passes_when_closed_and_is_a_consumed_noop_when_open);
     RUN(closed_passes_every_button_open_consumes_every_user_button);
     RUN(shutter_and_system_events_always_pass);
     RUN(full_shutter_passes_and_gives_the_screen_to_canon);
