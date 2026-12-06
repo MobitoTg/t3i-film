@@ -70,13 +70,19 @@ all: $(BUILD)/lint.ok
 $(BUILD):
 	@mkdir -p $@
 
-$(BUILD)/%.o: $(ML)/src/%.c | $(BUILD)
+# VERSION is baked in via -D, so every object depends on a stamp that changes
+# only when GIT_ID changes. Without this, a commit leaves objects built from the
+# dirty tree in place and the camera shows a stale "<hash>-dirty".
+$(BUILD)/gitid.stamp: FORCE | $(BUILD)
+	@echo '$(GIT_ID)' | cmp -s - $@ || echo '$(GIT_ID)' > $@
+
+$(BUILD)/%.o: $(ML)/src/%.c $(BUILD)/gitid.stamp | $(BUILD)
 	$(CC) $(CFLAGS) $(VENDOR_CFLAGS) $(INC) -c -o $@ $<
-$(BUILD)/%.o: $(ML)/src/%.S | $(BUILD)
+$(BUILD)/%.o: $(ML)/src/%.S $(BUILD)/gitid.stamp | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
-$(BUILD)/%.o: src/plat/%.c | $(BUILD)
+$(BUILD)/%.o: src/plat/%.c $(BUILD)/gitid.stamp | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
-$(BUILD)/%.o: src/app/%.c | $(BUILD)
+$(BUILD)/%.o: src/app/%.c $(BUILD)/gitid.stamp | $(BUILD)
 	$(CC) $(CFLAGS) $(APP_INC) -c -o $@ $<
 $(BUILD)/stubs.o: $(PLATFORM_DIR)/stubs.S | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
