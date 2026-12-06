@@ -24,15 +24,54 @@ static int env_safe(void)
 
 /* Canon's state, from the same properties the draw rule uses, plus recording and job state. Anything
  * Canon has not told us yet counts as unknown, which refuses. */
+static void env_log(const char *line);
+
+static char *add_str(char *p, const char *s)
+{
+    while (*s)
+        *p++ = *s++;
+    return p;
+}
+
+static char *add_int(char *p, int v)
+{
+    char t[11];
+    int n = 0;
+    unsigned u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
+    if (v < 0)
+        *p++ = '-';
+    do { t[n++] = '0' + u % 10; u /= 10; } while (u);
+    while (n)
+        *p++ = t[--n];
+    return p;
+}
+
 static int env_busy(void)
 {
-    int gs, mvr, job;
-    if (plat_prop_get(PLAT_PROP_GUI_STATE, &gs) || plat_prop_get(PLAT_PROP_MVR_REC_START, &mvr) ||
-        plat_prop_get(PLAT_PROP_JOB_STATE, &job))
-        return PLAT_PS_UNKNOWN_STATE;
-    if (gs != PLAT_GUI_STATE_IDLE || plat_gui_mode() != PLAT_GUI_MODE_IDLE || mvr != 0 || job != 0)
-        return PLAT_PS_BUSY;
-    return 0;
+    int gs = -1, mvr = -1, job = -1;
+    int have_gs = plat_prop_get(PLAT_PROP_GUI_STATE, &gs) == 0;
+    int have_mvr = plat_prop_get(PLAT_PROP_MVR_REC_START, &mvr) == 0;
+    int have_job = plat_prop_get(PLAT_PROP_JOB_STATE, &job) == 0;
+    int gm = plat_gui_mode();
+    int r = !have_gs || !have_mvr || !have_job ? PLAT_PS_UNKNOWN_STATE :
+            gs != PLAT_GUI_STATE_IDLE || gm != PLAT_GUI_MODE_IDLE || mvr != 0 || job != 0 ? PLAT_PS_BUSY : 0;
+    if (r) {                            /* say what we saw, so an unexpected refusal can be diagnosed from LOG.TXT */
+        char line[96], *p = add_str(line, "prop state: gui_state=");
+        p = add_int(p, gs);
+        p = add_str(p, " gui_mode=");
+        p = add_int(p, gm);
+        p = add_str(p, " rec=");
+        p = add_int(p, mvr);
+        p = add_str(p, " job=");
+        p = add_int(p, job);
+        p = add_str(p, " delivered=");
+        p = add_int(p, have_gs);
+        p = add_int(p, have_mvr);
+        p = add_int(p, have_job);
+        *p = 0;
+        env_log(line);
+    }
+    return r;
 }
 
 static void env_request(unsigned id, const void *buf, unsigned len)

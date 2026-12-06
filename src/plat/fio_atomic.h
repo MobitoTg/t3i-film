@@ -5,7 +5,7 @@
  * fio_append.h), so the sequence is: write NAME.TMP, read it back, remove NAME, rename NAME.TMP to NAME.
  * The only gap is between the remove and the rename; fa_recover closes it at the next boot.
  *
- * Header-only with function pointers so tests/host can drive it with a fake card that "loses power"
+ * Header-only (plain static, not inline: -Winline would reject a big one the compiler declines to inline) with function pointers so tests/host can drive it with a fake card that "loses power"
  * at any step.
  */
 #ifndef T3I_FIO_ATOMIC_H
@@ -27,7 +27,7 @@ struct fa_ops {
 #define FA_PATH_MAX 64
 
 /* "B:/T3IFILM/STATE.CFG" -> "B:/T3IFILM/STATE.TMP". 0 on success, -1 if it does not fit. */
-static inline int fa_tmp_name(const char *path, char *out, unsigned max)
+static int fa_tmp_name(const char *path, char *out, unsigned max)
 {
     unsigned n = 0, dot = 0;
     while (path[n]) {
@@ -48,7 +48,7 @@ static inline int fa_tmp_name(const char *path, char *out, unsigned max)
 }
 
 /* Whole file into buf: its length, -1 if it cannot be opened, -2 if longer than max. */
-static inline int fa_read_all(const struct fa_ops *o, const char *path, void *buf, unsigned max)
+static int fa_read_all(const struct fa_ops *o, const char *path, void *buf, unsigned max)
 {
     void *h = o->open_ro(path);
     if (!fio_handle_ok(h))
@@ -71,7 +71,7 @@ static inline int fa_read_all(const struct fa_ops *o, const char *path, void *bu
     return more ? -2 : (int)got;
 }
 
-static inline int fa_same(const struct fa_ops *o, const char *path, const void *buf, unsigned len)
+static int fa_same(const struct fa_ops *o, const char *path, const void *buf, unsigned len)
 {
     unsigned char chunk[128];
     const unsigned char *b = buf;
@@ -99,7 +99,7 @@ static inline int fa_same(const struct fa_ops *o, const char *path, const void *
 }
 
 /* 0 on success, -1 on failure (the old file, if any, is then still there or recoverable by fa_recover). */
-static inline int fa_write_atomic(const struct fa_ops *o, const char *path, const void *buf, unsigned len)
+static int fa_write_atomic(const struct fa_ops *o, const char *path, const void *buf, unsigned len)
 {
     char tmp[FA_PATH_MAX];
     if (fa_tmp_name(path, tmp, sizeof tmp))
@@ -125,7 +125,7 @@ static inline int fa_write_atomic(const struct fa_ops *o, const char *path, cons
 }
 
 /* After a power cut: finish an interrupted replace. 1 if path exists afterwards, else 0. */
-static inline int fa_recover(const struct fa_ops *o, const char *path,
+static int fa_recover(const struct fa_ops *o, const char *path,
                              int (*valid)(const void *, unsigned), void *scratch, unsigned max)
 {
     char tmp[FA_PATH_MAX];

@@ -139,7 +139,7 @@ static char *pg_put_uint(char *p, unsigned v)
 static void pg_log_line(const struct pg_env *env, unsigned id, unsigned len, const char *what,
                      const unsigned char *old, const unsigned char *nw)
 {
-    char line[40 + 2 * 2 * PG_MAX_LEN + 24];
+    char line[256];     /* longest: id, text, and two 32-byte values in hex is about 200 */
     char *p = pg_put_str(line, "prop ");
     p = pg_put_hex(p, id, 8);
     p = pg_put_str(p, " len ");

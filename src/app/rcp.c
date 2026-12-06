@@ -196,7 +196,7 @@ static int push(const struct tf_snap *cur, const struct tf_snap *want)
         return TF_RCP_NO_PROPS;
     for (unsigned i = 0; i < N_MANAGED; i++) {
         const struct tf_prop_val *c = tf_snap_find(&now, managed[i]), *w = tf_snap_find(want, managed[i]);
-        if (c->len != w->len || memcmp(c->data, w->data, w->len) != 0) {
+        if (!c || !w || c->len != w->len || memcmp(c->data, w->data, w->len) != 0) {
             rlog_int("rcp VERIFY FAILED on property ", (int)managed[i], 0);
             return TF_RCP_VERIFY;
         }
