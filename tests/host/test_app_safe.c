@@ -11,7 +11,8 @@ static char last_log[128], last_text[64];
 
 void plat_sleep(int ms) { (void)ms; ticks++; }
 void plat_task(const char *n, int p, int s, void (*f)(void *), void *a) { (void)n; (void)p; (void)s; (void)f; (void)a; }
-void plat_led(int on) { (void)on; }
+static int led_on_count, led_state;
+void plat_led(int on) { led_state = on; if (on) led_on_count++; }
 int plat_file_exists(const char *p)
 {
     if (!strcmp(p, "B:/AUTOEXEC.BIN")) return has_boot;
@@ -37,7 +38,7 @@ void plat_text(int x, int y, int c, int s, const char *t)
 static void reset(int boot, int safe, int screen)
 {
     has_boot = boot; has_safe = safe; screen_up = screen;
-    ticks = mkdirs = texts = logs = 0;
+    ticks = mkdirs = texts = logs = led_on_count = led_state = 0;
     last_log[0] = last_text[0] = 0;
 }
 
@@ -49,6 +50,8 @@ static void normal_boot_logs_and_draws(void)
     CHECK_EQ(texts, 3);
     CHECK(!strcmp(last_log, "t3i-film testhash started"));
     CHECK(!strcmp(last_text, "t3i-film testhash"));
+    CHECK_EQ(led_on_count, 2);  /* two blinks, LED left off */
+    CHECK_EQ(led_state, 0);
 }
 
 static void safe_file_means_no_log_no_draw_no_dir(void)
@@ -58,6 +61,7 @@ static void safe_file_means_no_log_no_draw_no_dir(void)
     CHECK_EQ(logs, 0);
     CHECK_EQ(texts, 0);
     CHECK_EQ(mkdirs, 0);
+    CHECK_EQ(led_on_count, 0);
 }
 
 static void card_never_up_does_nothing(void)
@@ -66,6 +70,7 @@ static void card_never_up_does_nothing(void)
     CHECK_EQ(tf_run(3), TF_NO_CARD);
     CHECK_EQ(logs, 0);
     CHECK_EQ(texts, 0);
+    CHECK_EQ(led_on_count, 0);
     CHECK(ticks >= 300);  /* it waited, then gave up */
 }
 

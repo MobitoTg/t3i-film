@@ -21,6 +21,18 @@
 
 #define CARD_WAIT_TICKS 300   /* x100 ms: give up after 30 s and leave the camera stock */
 
+/* Two short blinks: a boot is visible with the screen off. SAFE blinks nothing
+ * (docs name no safe-mode code, ui-inventory B8/SF5). */
+static void boot_blink(void)
+{
+    for (int i = 0; i < 2; i++) {
+        plat_led(1);
+        plat_sleep(150);
+        plat_led(0);
+        plat_sleep(150);
+    }
+}
+
 int tf_run(int frames)
 {
     int tries = 0;
@@ -33,6 +45,7 @@ int tf_run(int frames)
     if (plat_file_exists(SAFE_FILE))
         return TF_SAFE;
 
+    boot_blink();
     plat_mkdir(APP_DIR);
     plat_log_append(LOG_FILE, "t3i-film " VERSION " started");
 

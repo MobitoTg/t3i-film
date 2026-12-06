@@ -134,7 +134,7 @@ SD card (FAT32, bootable bytes)          Camera RAM (DryOS)
 ├── T3IFILM/                                           │
 │   ├── RECIPES/*.RCP  (text)                          ▼
 │   ├── STATE.CFG      (selected recipe, settings)   our init hook (boot_post_init_task)
-│   ├── QUEUE.DAT      (darkroom queue)                ├── task "tf_ui"    prio 0x1A  : events → UI state → draw
+│   ├── QUEUE.DAT      (darkroom queue)                ├── task "tf_ui"    prio 0x1F  : events → UI state → draw
 │   ├── LOG.TXT        (rotating, 64 KB)               ├── task "tf_props" (prop slave cbr) : capture + settings watch
 │   ├── NEG/           (optional originals)            └── task "tf_dark"  prio 0x1F  : grain/halation worker
 │   └── SAFE           (if present: load nothing)
