@@ -1,6 +1,6 @@
-# M4 slices 1-2: coefficient-domain JPEG codec, grain, halation
+# M4 slices 1-3: coefficient-domain JPEG codec, grain, halation, develop hook
 
-Host-only. Nothing here is linked into the camera build yet (`src/codec/` is not in `PAYLOAD_OBJS`).
+Slices 1-2 are host-only. Since slice 3 the codec is in the camera build (`jpegc.o grain.o halation.o develop.o` in `PAYLOAD_OBJS`) behind one test hook, described at the end.
 
 ## What exists
 
@@ -90,3 +90,35 @@ Banding / blockiness: the glow's 8-pixel-boundary step ratio (mean |step| at blo
 ### Verdict
 
 **Good enough to ship as the default halation for soft glow (strength up to about 0.6, radius 16-40 px): it matches the pixel reference at 0.98-0.99 correlation, is nearly free in file size, adds about 0.13 s on host (about 1.5 times the grain-only cost, two decode passes, 1.2 MB), and shows no gradient banding.** It is not good enough for strong, edge-hugging halos: those show the 8-px sawtooth on hard edges and need pixel resolution, so keep full-strength halation as an M4b option rather than blocking M5 on it. Before the camera port: chunked input, a body playback check (Canon's decoder with these streams), and a body timing for the second Huffman pass.
+
+## Slice 3: the codec on the camera, and the develop test hook
+
+**Chunked input.** The codec no longer needs the file in memory. `jc_in` is a 16 KB sliding window over a `jc_read` callback (the camera passes `plat_fread` on an open file); the header (EXIF, Canon markers, tables) is copied through to the output as it is parsed, one segment at a time; the scan data is decoded and re-encoded one MCU at a time into a 16 KB output buffer that goes to the sink; the trailer is copied. All state is one `jc_work` (about 50 KB, caller-allocated because the camera task stack is 16 KB). Halation's analysis pass simply opens the file again (the hook reads the source three times: headers, analysis, develop). Still byte-identical on all 68 real files, also when the source hands out 4093 bytes at a time, and in synthetic tests with 1, 3, 7 and 4096-byte reads (every window edge). `libm` is not linked on the camera, so `sqrtf`/`expf` became `fmath.h` (setup only). DC differences are saturated by the encoder, and `plat.h` gained `plat_fopen_r/w`, `plat_fread/fwrite/fclose`, `plat_file_rename`, `plat_subdir_list`.
+
+**Memory on the camera.** Codec 49.6 KB plus halation planes 2 x 560 KB for an 18 MP image (1.12 MB), both from Canon's heap through `plat_alloc` on the first run and kept for the session; the stack use is under 2 KB. If the heap cannot give it, the hook says so and stops before reading or writing anything. Payload size grew from 45 KB to 64 KB.
+
+**The hook** (`src/app/develop.c`): the last row of the Trash menu, "Develop newest JPEG (test)". SET on it takes the newest `IMG_nnnn.JPG` (highest DCIM folder, highest number) and writes `T3I_nnnn.JPG` next to it in the same folder: halation 0.6 (threshold 200, radius 24 px) then grain strength 2.0 size 1.5, seeded with the file number so the result is repeatable. It writes `T3I_nnnn.PRT` first and renames it only when the whole file is written and ends in FFD9; an older `T3I_nnnn.JPG` (ours) is replaced at that moment, never `IMG_*`. The original is only opened for reading. Refusals, each leaving the card exactly as it was: SAFE file, same busy guard as property writes (capture, recording, Canon screen, unknown state), no source file, no working memory, not a baseline 3-component JPEG, unreadable or damaged source, write failure (card full or locked; the `.PRT` is deleted), rename failure. LOG.TXT gets: working memory, pass 1 time with card-read time, pass 2 time with card-read and card-write time, total, bytes read and written. Times use the 20-bit microsecond timer accumulated in the I/O wrappers (it wraps every 1.05 s).
+
+Tests: `tests/host/test_develop.c` runs the real `develop.c` on a fake card: the new file, the untouched original, the `.PRT` gone, header byte-identical, result re-decodes; every refusal above including card full at half and at zero bytes, a failing rename, a stale `.PRT`, a truncated source.
+
+**What QEMU proved (and what it cannot).** The camera build with the self-test (`make qemu-build QEMU_SELFTEST=y`, ROM on the t440) ran the hook through the same code path on a card image holding one JPEG: it wrote `T3I_0001.JPG` (the original's md5 unchanged), `djpeg -strict` decodes it, and it is **byte-identical to what the host tool produces for the same file and settings**, which also proves the ARM build computes the same numbers as the host (no float or int64 surprises). QEMU's clock and speed mean nothing for timing.
+
+RESULTS_PLACEHOLDER
+
+## On-body test checklist (slice 3)
+
+Needs: the sacrificial body, a card with `AUTOEXEC.BIN` from this build, `T3IFILM/` and no `SAFE` file. mbito copies `AUTOEXEC.BIN` himself.
+
+1. Before: in Canon's menu set **Auto power off: Disable** (a develop can take minutes; an auto power-off mid-run is safe for the files but ends the test) and a **full battery**. Set quality to **JPEG L Fine (or RAW+JPEG L)**, 18 MP. Format nothing.
+2. Power on. Expect the two LED blinks and the "t3i-film" overlay as before. Shoot **one** photo with a bright spot in it (a window, a lamp, chrome in sun) and wait until the card LED is off.
+3. On the card nothing else is needed. Press Trash: the menu opens. Press **Down** until the last row, **Develop newest JPEG (test)**, then **SET**. The status line shows "Working..." and the screen stays still while it runs. Do not press anything else. Note the time it took (stopwatch) until the status reads **Developed: T3I_nnnn.JPG**.
+4. If the status shows a refusal instead, write it down and stop: "Not now: Canon is busy" (go back to the shooting screen, wait, try again), "Not enough memory" (this is the finding we need), "No IMG_nnnn.JPG" (wrong folder or RAW only), "Write failed".
+5. Press Trash to close the menu. The camera should behave exactly as before: half-press the shutter, take a second photo, check that it saves and the review shows.
+6. Open **Canon playback** (PLAY). Step to the new picture. It may not appear at all (Canon only lists files it likes). Write down: does `T3I_nnnn.JPG` show up? If it does, zoom in on the bright spot: you should see a soft warm glow and a fine grain, no stripes, no blocks, no wrong colours.
+7. Power off, take the card out (the usual way), and on the PC copy **both** `IMG_nnnn.JPG` and `T3I_nnnn.JPG` and `T3IFILM/LOG.TXT` off it (copy, never move). Do not open anything from the card with an editor that saves in place.
+8. PC checks (Forge can do these from the copies): the original is byte-for-byte the file Canon wrote (compare with the copy of the shooting day, or with its CR2's embedded preview if both were kept); `djpeg -strict` decodes the developed file; the timing lines in LOG.TXT (`develop ...`) give pass 1, pass 2, card read, card write, total and the memory.
+9. Put the card back, power on again. Expect a normal boot, the overlay, the shooting screen. The developed file must still be on the card and Canon must still shoot normally. Pick Stock or any recipe once to see the menu is unharmed.
+10. Power-cycle test: start a develop again (it replaces `T3I_nnnn.JPG`) and **pull the battery about halfway** (a few seconds after SET). Put the battery back, power on: Canon boots stock-normal, the original `IMG_nnnn.JPG` is intact, and there may be a leftover `T3I_nnnn.PRT` that the next develop removes (it is never shown by Canon as a photo). Check the original on the PC again.
+11. Send back: LOG.TXT, the two JPEGs, and a line on what playback showed (step 6).
+
+If anything makes the camera hang or misbehave: pull the battery, remove the card, and put the camera back to stock with a card without our files; nothing was written to the camera itself.
