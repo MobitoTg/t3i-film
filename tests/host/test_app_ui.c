@@ -233,8 +233,8 @@ static void arrows_are_consumed_only_while_open_and_move_the_row(void)
     CHECK_EQ(button_cb(PLAT_BTN_DOWN), 1);
     CHECK_EQ(button_cb(PLAT_BTN_DOWN_R), 1);
     CHECK_EQ(sel, 1);
-    button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN);
-    CHECK_EQ(sel, 2);                          /* clamped at the bottom */
+    button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN);
+    CHECK_EQ(sel, 3);                          /* clamped at the bottom: the extra row after the 3 list rows is the develop hook */
     int b = blits;
     tick();
     CHECK(blits > b);                          /* the highlight was redrawn */
@@ -247,6 +247,21 @@ static void arrows_are_consumed_only_while_open_and_move_the_row(void)
     CHECK_EQ(button_cb(PLAT_BTN_DOWN), 0);
     button_cb(TRASH);
     CHECK_EQ(sel, 0);
+}
+
+static void set_on_the_last_row_runs_the_develop_hook_and_others_do_not(void)
+{
+    reset();
+    button_cb(TRASH); tick();
+    int runs = dev_runs, picks = rcp_picks;
+    button_cb(PLAT_BTN_SET); tick();                       /* row 0: a recipe pick */
+    CHECK_EQ(rcp_picks, picks + 1);
+    CHECK_EQ(dev_runs, runs);
+    for (int i = 0; i < 3; i++) button_cb(PLAT_BTN_DOWN);
+    CHECK_EQ(sel, 3);
+    button_cb(PLAT_BTN_SET); tick();
+    CHECK_EQ(dev_runs, runs + 1);                          /* develop row */
+    CHECK_EQ(rcp_picks, picks + 1);
 }
 
 static void arrows_pass_when_canon_owns_the_screen(void)
@@ -353,6 +368,7 @@ int main(void)
     RUN(no_memory_means_no_hook);
     RUN(panel_redraws_every_500ms_while_open);
     RUN(arrows_are_consumed_only_while_open_and_move_the_row);
+    RUN(set_on_the_last_row_runs_the_develop_hook_and_others_do_not);
     RUN(arrows_pass_when_canon_owns_the_screen);
     RUN(suppress_pairs_with_restore_on_every_close_path);
     RUN(no_suppression_without_opening);

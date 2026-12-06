@@ -40,7 +40,7 @@ static void say(const char *a, const char *b)
     }
 }
 
-static void log2(const char *a, const char *b)
+static void dlog(const char *a, const char *b)
 {
     char line[120];
     char *p = tf_put_str(line, "develop ");
@@ -138,7 +138,7 @@ static void fail(int code, const char *msg, const char *part)
 {
     if (part) plat_file_remove(part);
     say(msg, 0);
-    log2(msg, 0);
+    dlog(msg, 0);
     (void)code;
 }
 
@@ -147,8 +147,8 @@ int tf_dev_run(void)
     char src[40], dst[40], part[40], line[160], *p;
     int rc;
 
-    if (plat_file_exists(SAFE_PATH)) { say("SAFE file present: nothing done", 0); log2("refused: SAFE", 0); return TF_DEV_SAFE; }
-    if (plat_prop_busy() != 0) { say("Not now: Canon is busy or in a menu", 0); log2("refused: busy", 0); return TF_DEV_BUSY; }
+    if (plat_file_exists(SAFE_PATH)) { say("SAFE file present: nothing done", 0); dlog("refused: SAFE", 0); return TF_DEV_SAFE; }
+    if (plat_prop_busy() != 0) { say("Not now: Canon is busy or in a menu", 0); dlog("refused: busy", 0); return TF_DEV_BUSY; }
 
     best_dir[0] = best_file[0] = 0; best_num = -1;
     plat_subdir_list(DCIM, dir_cb, 0);
@@ -156,7 +156,7 @@ int tf_dev_run(void)
         p = tf_put_str(src, DCIM "/"); p = tf_put_str(p, best_dir); *p = 0;
         plat_dir_list(src, file_cb, 0);
     }
-    if (!best_file[0]) { say("No IMG_nnnn.JPG in the newest folder", 0); log2("no source jpeg", 0); return TF_DEV_NO_SOURCE; }
+    if (!best_file[0]) { say("No IMG_nnnn.JPG in the newest folder", 0); dlog("no source jpeg", 0); return TF_DEV_NO_SOURCE; }
 
     p = tf_put_str(src, DCIM "/"); p = tf_put_str(p, best_dir); p = tf_put_str(p, "/");
     char *dir_end = p;
@@ -175,7 +175,7 @@ int tf_dev_run(void)
     if (!wk) wk = plat_alloc(sizeof *wk);
     if (!wk) {
         p = tf_put_str(line, "no memory: need "); p = tf_put_int(p, (int)sizeof *wk);
-        log2(line, 0); say("Not enough memory (LOG.TXT)", 0); return TF_DEV_NO_MEM;
+        dlog(line, 0); say("Not enough memory (LOG.TXT)", 0); return TF_DEV_NO_MEM;
     }
 
     /* pass 0: headers, to size the halation planes and to refuse non-baseline files before anything is written */
@@ -191,7 +191,7 @@ int tf_dev_run(void)
         uint16_t *a = plat_alloc(cells * 2), *b = a ? plat_alloc(cells * 2) : 0;
         if (!a || !b) {
             p = tf_put_str(line, "no memory: need 2 x "); p = tf_put_int(p, (int)(cells * 2)); p = tf_put_str(p, " bytes for the halation planes");
-            log2(line, 0); say("Not enough memory (LOG.TXT)", 0); return TF_DEV_NO_MEM;
+            dlog(line, 0); say("Not enough memory (LOG.TXT)", 0); return TF_DEV_NO_MEM;
         }
         pa = a; pb = b; plane_cells = cells;
     }
@@ -209,7 +209,7 @@ int tf_dev_run(void)
     p = tf_put_str(p, ": working memory "); p = tf_put_int(p, (int)(sizeof *wk) + (int)(plane_cells * 4));
     p = tf_put_str(p, " bytes (codec "); p = tf_put_int(p, (int)sizeof *wk);
     p = tf_put_str(p, ", planes "); p = tf_put_int(p, (int)(plane_cells * 4)); tf_put_str(p, ")");
-    log2("start ", line);
+    dlog("start ", line);
 
     /* pass 1: halation analysis */
     unsigned t1 = now_us();
@@ -221,7 +221,7 @@ int tf_dev_run(void)
     if (rc) { fail(TF_DEV_CODEC, "Source JPEG is damaged: left alone", 0); return TF_DEV_CODEC; }
     p = tf_put_str(line, "pass 1 (halation analysis): "); p = put_ms(p, t2 - t1);
     p = tf_put_str(p, ", card read "); p = put_ms(p, io_read_us);
-    log2(line, 0);
+    dlog(line, 0);
 
     /* pass 2: develop into NAME.PRT */
     unsigned rd1 = io_read_us;
@@ -243,13 +243,13 @@ int tf_dev_run(void)
     if (rc || st.flags || wr.tail[0] != 0xFF || wr.tail[1] != 0xD9 || bytes_out < 1024) {
         fail(TF_DEV_CODEC, "Result failed its check: original untouched", part);
         p = tf_put_str(line, "codec rc="); p = tf_put_int(p, rc); p = tf_put_str(p, " flags="); p = tf_put_int(p, (int)st.flags);
-        log2(line, 0);
+        dlog(line, 0);
         return TF_DEV_CODEC;
     }
     p = tf_put_str(line, "pass 2 (develop + write): "); p = put_ms(p, t4 - t3);
     p = tf_put_str(p, ", card read "); p = put_ms(p, io_read_us - rd1);
     p = tf_put_str(p, ", card write "); p = put_ms(p, io_write_us);
-    log2(line, 0);
+    dlog(line, 0);
 
     /* the new file replaces an older T3I_ file of the same number (ours) only now that it is complete */
     if (plat_file_exists(dst) && plat_file_remove(dst) != 0) { fail(TF_DEV_WRITE, "Cannot replace the old T3I file", part); return TF_DEV_WRITE; }
@@ -260,7 +260,7 @@ int tf_dev_run(void)
     p = tf_put_str(p, " ok: total "); p = put_ms(p, t_end - t_start);
     p = tf_put_str(p, ", in "); p = tf_put_int(p, (int)bytes_in);   /* three reads: headers + pass 1 + pass 2 */
     p = tf_put_str(p, " bytes read, out "); p = tf_put_int(p, (int)bytes_out); tf_put_str(p, " bytes");
-    log2(line, 0);
+    dlog(line, 0);
     say("Developed: ", name);
     return TF_DEV_OK;
 }
