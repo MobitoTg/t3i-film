@@ -28,7 +28,7 @@ Inputs: `README.md` (requirements and the 2026-12-01 23:52 decisions). The produ
 | Defaults (Lady, pending mbito) | RAW+JPEG. Grain is applied to the JPEG only, and the CR2 is never modified. Recipe color carries into video natively, with no grain on video. |
 | Hardware | ARM946E-S (ARMv5TE, no FPU, no MMU, single core). 256 MB RAM. 720x480 3:2 LCD. 8-bit indexed bitmap overlay. Buttons only. |
 | Firmware | ML supports only the **600D firmware 1.0.2**. Canon later released 1.0.3, so the KEH body's version must be checked (D3). |
-| Card | 64 GB SDXC, reformatted FAT32 on the PC (camera format would make it exFAT, so never format in-camera). DryOS file I/O assumes **8.3 upper-case names**. |
+| Card | SanDisk 32 GB SDHC, FAT32. DryOS file I/O assumes **8.3 upper-case names**. |
 | Safety | No flash or ROM writes. Root, sudo and anything else that needs a password are steps for mbito. mbito's T3i is never touched. |
 
 ---
