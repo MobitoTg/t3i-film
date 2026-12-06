@@ -68,8 +68,33 @@ static int equal_to_before(void)
     return 1;
 }
 
+/* Does the emulator echo a change of this setting back? (Settings that go through the MPU may not.) */
+static void probe(unsigned id, int v)
+{
+    char line[80];
+    int old = 0;
+    plat_prop_read(id, &old, 4);
+    int r = plat_prop_set(id, &v, 4);
+    char *p = tf_put_str(line, "selftest probe ");
+    p = tf_put_int(p, (int)id);
+    p = tf_put_str(p, " old=");
+    p = tf_put_int(p, old);
+    p = tf_put_str(p, " new=");
+    p = tf_put_int(p, v);
+    p = tf_put_str(p, " rc=");
+    tf_put_int(p, r);
+    plat_log_append(TF_LOG_FILE, line);
+    plat_prop_set(id, &old, 4);                            /* put it back (a no-op if the write did not take) */
+}
+
 static void refusals(void)
 {
+    probe(PLAT_PROP_WB_MODE_PH, 1);
+    probe(PLAT_PROP_WB_MODE_LV, 1);
+    probe(PLAT_PROP_WB_KELVIN_PH, 4300);
+    probe(PLAT_PROP_WB_KELVIN_LV, 4300);
+    probe(PLAT_PROP_WBS_BA, 2);
+    probe(PLAT_PROP_WBS_GM, 2);
     int v = 1, r;
     r = plat_prop_set(0x8000003D, &v, 4);                  /* ALO: not on the whitelist */
     say(r == PLAT_PS_NOT_ALLOWED ? "ok: ALO write refused (not whitelisted)" : "FAIL: ALO write not refused", 0);

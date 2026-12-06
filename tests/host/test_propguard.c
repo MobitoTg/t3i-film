@@ -179,7 +179,7 @@ static void range_edges(void)
         CHECK_EQ(set_int(PLAT_PROP_WB_MODE_LV, v), ok ? PLAT_PS_OK : PLAT_PS_RANGE);
     }
     for (int v = 0x20; v < 0x90; v++) {
-        int ok = (v >= 0x81 && v <= 0x86) || (v >= 0x21 && v <= 0x23);
+        int ok = (v >= 0x81 && v <= 0x87) || (v >= 0x21 && v <= 0x23);
         CHECK_EQ(set_int(PLAT_PROP_PICTURE_STYLE, v), ok ? PLAT_PS_OK : PLAT_PS_RANGE);
     }
     CHECK_EQ(set_int(PLAT_PROP_PICTURE_STYLE, 0), PLAT_PS_RANGE);
@@ -214,6 +214,21 @@ static void picture_style_settings_ranges_and_untouched_words(void)
     /* only the six preset styles are on the list */
     CHECK_EQ(set_ps(PLAT_PROP_PICSET_STD + 6, 0, 0, 0, 0, d, d), PLAT_PS_NOT_ALLOWED);
     CHECK_EQ(set_ps(PLAT_PROP_PICSET_STD - 1, 0, 0, 0, 0, d, d), PLAT_PS_NOT_ALLOWED);
+}
+
+/* What the emulator holds for Monochrome: words 2 and 3 are 0xDEADBEEF. Words that stay as they are are never range-checked. */
+static void monochrome_only_changes_contrast_and_sharpness(void)
+{
+    reset();
+    unsigned id = PLAT_PROP_PICSET_STD + 5;
+    int d = (int)0xDEADBEEF, cur[6] = { 0, 3, d, d, 0, 0 };
+    put_cur(id, cur, 24);
+    CHECK_EQ(set_ps(id, 2, 5, d, d, 0, 0), PLAT_PS_OK);
+    CHECK_EQ(set_ps(id, 2, 5, 1, d, 0, 0), PLAT_PS_IMMUTABLE);
+    CHECK_EQ(set_ps(id, 2, 5, d, 1, 0, 0), PLAT_PS_IMMUTABLE);
+    CHECK_EQ(set_ps(id, 2, 5, d, d, 1, 0), PLAT_PS_IMMUTABLE);
+    CHECK_EQ(set_ps(id, 5, 5, d, d, 0, 0), PLAT_PS_RANGE);
+    CHECK_EQ(set_ps(id, 2, 8, d, d, 0, 0), PLAT_PS_RANGE);
 }
 
 static void unchanged_value_is_not_written(void)
@@ -269,6 +284,7 @@ int main(void)
     RUN(no_current_value_refuses);
     RUN(range_edges);
     RUN(picture_style_settings_ranges_and_untouched_words);
+    RUN(monochrome_only_changes_contrast_and_sharpness);
     RUN(unchanged_value_is_not_written);
     RUN(readback_is_checked_and_logged);
     RUN(every_refusal_is_logged);

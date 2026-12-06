@@ -62,11 +62,11 @@ int pg_check_value(const struct pg_entry *e, const void *buf, unsigned len)
     switch (e->kind) {
     case PG_STYLE: {
         int v = pg_word(b, 0);
-        return pg_in(v, 0x81, 0x86) || pg_in(v, 0x21, 0x23) ? PLAT_PS_OK : PLAT_PS_RANGE;
+        /* 0x87 is Canon's Auto style, which the 600D has: only ever written to restore what the user had */
+        return pg_in(v, 0x81, 0x87) || pg_in(v, 0x21, 0x23) ? PLAT_PS_OK : PLAT_PS_RANGE;
     }
-    case PG_PICSET:     /* words 4 and 5 are checked against Canon's own pg_set, not here */
-        return pg_in(pg_word(b, 0), -4, 4) && pg_in(pg_word(b, 1), 0, 7) &&
-               pg_in(pg_word(b, 2), -4, 4) && pg_in(pg_word(b, 3), -4, 4) ? PLAT_PS_OK : PLAT_PS_RANGE;
+    case PG_PICSET:     /* the words that may change are range-checked in pg_set, which knows Canon's values */
+        return PLAT_PS_OK;
     case PG_WBMODE: {
         int v = pg_word(b, 0);
         return pg_in(v, 0, 6) || v == 8 || v == 9 ? PLAT_PS_OK : PLAT_PS_RANGE;
@@ -185,8 +185,22 @@ int pg_set(const struct pg_env *env, unsigned id, const void *buf, unsigned len)
         return pg_fail(env, id, len, PLAT_PS_NO_CURRENT);
     if ((unsigned)n != len)
         return pg_fail(env, id, len, PLAT_PS_LEN);
-    if (e->kind == PG_PICSET && memcmp(cur + 16, (const unsigned char *)buf + 16, len - 16) != 0)
-        return pg_fail(env, id, len, PLAT_PS_IMMUTABLE);
+    if (e->kind == PG_PICSET) {
+        /* Words 0 contrast, 1 sharpness, 2 saturation, 3 tone may change, within range; words 4 and 5 never.
+         * On Monochrome (the last preset) words 2 and 3 hold something else on the 600D (0xDEADBEEF in the
+         * emulator), so they never change either. A word that equals Canon's own is not range-checked. */
+        const unsigned char *nb = buf;
+        int mono = id == PLAT_PROP_PICSET_STD + 5;
+        for (int w = 0; w < 6; w++) {
+            if (memcmp(cur + 4 * w, nb + 4 * w, 4) == 0)
+                continue;
+            int v = pg_word(nb, w);
+            if (w >= 4 || (mono && w >= 2))
+                return pg_fail(env, id, len, PLAT_PS_IMMUTABLE);
+            if (w == 1 ? !pg_in(v, 0, 7) : !pg_in(v, -4, 4))
+                return pg_fail(env, id, len, PLAT_PS_RANGE);
+        }
+    }
     if (memcmp(cur, buf, len) == 0) {
         pg_log_line(env, id, len, "unchanged, not written", NULL, NULL);
         return PLAT_PS_OK;

@@ -28,7 +28,7 @@ unsigned pg_count(void);
 const struct pg_entry *pg_at(unsigned i);
 
 /* PLAT_PS_OK, PLAT_PS_LEN or PLAT_PS_RANGE for a value we are asked to write. Does not look at Canon's
- * current value. */
+ * current value, so picture style settings are only length-checked here (pg_set checks their words). */
 int pg_check_value(const struct pg_entry *e, const void *buf, unsigned len);
 
 /* What pg_set needs from the camera. All pointers are required. */
