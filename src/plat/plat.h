@@ -119,6 +119,10 @@ int plat_canon_bmp_suppressed(void);
 /* Canon's own table value for a colour index 0-255. */
 unsigned plat_palette_canon(int idx);
 
+/* Microsecond clock: Canon's 20-bit DIGIC timer (register 0xC0242014, ML timer.h GET_DIGIC_TIMER).
+ * Wraps every 1,048,576 us; subtract and mask (stats.h tf_us_elapsed). A plain read. */
+unsigned plat_us(void);
+
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);
 

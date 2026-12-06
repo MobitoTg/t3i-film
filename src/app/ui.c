@@ -9,12 +9,15 @@
 #include "ui.h"
 #include "plat.h"
 #include "font.h"
+#include "stats.h"
 
 #ifndef VERSION
 #define VERSION "dev"
 #endif
 
 #define LOG_EVENT_MAX   160    /* button/UI lines per boot, so LOG.TXT stays bounded */
+#define PERF_LOG_MAX    90     /* perf lines per boot */
+#define BENCH_RUNS      20     /* back-to-back full redraws, once per boot, at the first menu open */
 #define KEY_LOG_MAX     40     /* of those, key lines (to learn what each button sends) */
 #define REFRESH_TICKS   5      /* Canon repaints now and then: redraw the panel every 500 ms */
 
@@ -40,6 +43,11 @@ static volatile int ui_open;       /* wanted state, set from the gui task */
 static volatile int sel;           /* highlighted row, moved from the gui task */
 static volatile int restore_ok;    /* closing under Canon's own steam must not paint old pixels back */
 static int panel_drawn, since, drawn_sel, suppressed;
+
+/* Measured redraw cost, microseconds (see log_perf). The tf_ui task runs at the lowest priority, so
+ * a sample that Canon's tasks interrupted shows up as a large max. */
+static struct tf_stat st_draw, st_flush, st_move, st_overlay, st_save, st_restore;
+static int perf_logged, benched;
 
 /* --- button events: single producer (gui task), single consumer (tf_ui task) --- */
 enum { EV_OPEN = 1, EV_TRASH_CLOSE, EV_PASS, EV_CANON_CLOSE, EV_ARROW, EV_KEY };
@@ -170,29 +178,42 @@ void tf_ui_overlay(const char *text)
 {
     if (!fb)
         return;
+    unsigned t0 = plat_us();
     fb_text(24, 24, &tf_font_body, &ramp_white, text);
     fb_flush();
+    tf_stat_add(&st_overlay, tf_us_elapsed(t0, plat_us()));
 }
 
-static void draw_rows(void)
+static void draw_row(int i)
 {
-    for (int i = 0; i < N_ROWS; i++) {
-        int y = ROW_Y0 + i * ROW_STEP, on = i == sel;
-        fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
-        fb_text(ROW_X + 16, y + (ROW_H - tf_font_body.height) / 2, &tf_font_body,
-                on ? &ramp_black : &ramp_on_black, row_text[i]);
-    }
-    drawn_sel = sel;
+    int y = ROW_Y0 + i * ROW_STEP, on = i == sel;
+    fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
+    fb_text(ROW_X + 16, y + (ROW_H - tf_font_body.height) / 2, &tf_font_body,
+            on ? &ramp_black : &ramp_on_black, row_text[i]);
 }
 
-static void draw_screen(void)
+/* The whole screen into the off-screen buffer; nothing reaches VRAM until fb_flush. */
+static void draw_screen_fb(void)
 {
     fb_rect(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H, PLAT_COLOR_BLACK);
     fb_text(ROW_X, 24, &tf_font_title, &ramp_on_black, "t3i-film");
     fb_text(ROW_X, 70, &tf_font_small, &ramp_on_black, VERSION);
-    draw_rows();
+    for (int i = 0; i < N_ROWS; i++)
+        draw_row(i);
+    drawn_sel = sel;
     fb_text(ROW_X, 428, &tf_font_small, &ramp_on_black, "Up/Down: move   TRASH: close");
+}
+
+/* One full draw plus one full flush, each timed. */
+static void draw_screen(void)
+{
+    unsigned t0 = plat_us();
+    draw_screen_fb();
+    unsigned t1 = plat_us();
     fb_flush();
+    unsigned t2 = plat_us();
+    tf_stat_add(&st_draw, tf_us_elapsed(t0, t1));
+    tf_stat_add(&st_flush, tf_us_elapsed(t1, t2));
 }
 
 int tf_ui_init(void)
@@ -296,6 +317,51 @@ static void drain_log(void)
     }
 }
 
+static void log_stat(const char *tag, const char *name, struct tf_stat *s)
+{
+    if (s->n && perf_logged < PERF_LOG_MAX) {
+        char l[96];
+        char *p = tf_put_str(l, "perf ");
+        p = tf_put_str(p, tag);
+        p = tf_put_str(p, " ");
+        p = tf_put_str(p, name);
+        p = tf_put_str(p, " n=");
+        p = tf_put_int(p, (int)s->n);
+        p = tf_put_str(p, " min=");
+        p = tf_put_int(p, (int)s->min);
+        p = tf_put_str(p, " avg=");
+        p = tf_put_int(p, (int)tf_stat_avg(s));
+        p = tf_put_str(p, " max=");
+        p = tf_put_int(p, (int)s->max);
+        tf_put_str(p, " us");
+        perf_logged++;
+        plat_log_append(TF_LOG_FILE, l);
+    }
+    tf_stat_reset(s);
+}
+
+static void log_perf(const char *tag)
+{
+    log_stat(tag, "draw-to-buffer", &st_draw);
+    log_stat(tag, "full-flush", &st_flush);
+    log_stat(tag, "highlight-move", &st_move);
+    log_stat(tag, "overlay", &st_overlay);
+    log_stat(tag, "save-under", &st_save);
+    log_stat(tag, "restore", &st_restore);
+}
+
+/* Once per boot, at the first open: BENCH_RUNS full redraws back to back. */
+static void bench(void)
+{
+    benched = 1;
+    tf_stat_reset(&st_draw);
+    tf_stat_reset(&st_flush);
+    for (int i = 0; i < BENCH_RUNS; i++)
+        draw_screen();
+    log_stat("bench", "draw-to-buffer", &st_draw);
+    log_stat("bench", "full-flush", &st_flush);
+}
+
 void tf_ui_tick(int gs, int gm, int on)
 {
     drain_log();
@@ -309,7 +375,9 @@ void tf_ui_tick(int gs, int gm, int on)
 
     if (ui_open) {
         if (!panel_drawn) {
+            unsigned ts = plat_us();
             plat_bmp_save(under, 0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
+            tf_stat_add(&st_save, tf_us_elapsed(ts, plat_us()));
             plat_canon_bmp_suppress(1);
             suppressed = 1;
             log_line("canon drawing suppressed", 0);
@@ -317,17 +385,28 @@ void tf_ui_tick(int gs, int gm, int on)
             panel_drawn = 1;
             since = 0;
             log_line("ui open", 0);
+            if (!benched)
+                bench();
         } else if (sel != drawn_sel) {
-            draw_rows();
+            unsigned tm = plat_us();
+            draw_row(drawn_sel);            /* only the row that lost the highlight and the one that gained it */
+            draw_row(sel);
+            drawn_sel = sel;
             fb_flush();
+            tf_stat_add(&st_move, tf_us_elapsed(tm, plat_us()));
         } else if (++since >= REFRESH_TICKS) {
             dirty(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
+            unsigned tf0 = plat_us();
             fb_flush();
+            tf_stat_add(&st_flush, tf_us_elapsed(tf0, plat_us()));
             since = 0;
         }
     } else if (panel_drawn) {
-        if (restore_ok)
+        if (restore_ok) {
+            unsigned tr = plat_us();
             plat_bmp_restore(under, 0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
+            tf_stat_add(&st_restore, tf_us_elapsed(tr, plat_us()));
+        }
         plat_canon_bmp_suppress(0);
         if (suppressed)
             log_line("canon drawing restored", 0);
@@ -337,5 +416,6 @@ void tf_ui_tick(int gs, int gm, int on)
         dx0 = dy0 = dx1 = dy1 = 0;
         panel_drawn = 0;
         log_line(restore_ok ? "ui close" : "ui close (canon took the screen)", 0);
+        log_perf("close");
     }
 }

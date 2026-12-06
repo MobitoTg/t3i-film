@@ -26,6 +26,7 @@ void plat_props_start(void) {}
 int plat_prop_get(unsigned id, int *v) { (void)id; *v = 0; return 0; }
 int plat_gui_mode(void) { return 0; }
 int plat_display_on(void) { return 1; }
+unsigned plat_us(void) { static unsigned t; return t += 100; }
 void *plat_alloc(unsigned n) { (void)n; return nheap < 2 ? heap[nheap++] : 0; }
 void plat_on_button(int (*c)(int)) { cb = c; }
 void plat_canon_bmp_suppress(int on) { (void)on; }

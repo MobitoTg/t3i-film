@@ -3,7 +3,10 @@
  * (it runs at every plat_sleep, i.e. once per 100 ms tick). */
 unsigned plat_palette_canon(int i) { (void)i; return 0x03000000u; }   /* read-only diagnostic only */
 static int suppress_on, suppress_calls, unsuppress_calls;
-static int nui, npal;
+static int nui, npal, nperf;
+static char perf_log[24][96];
+static unsigned fake_us;
+unsigned plat_us(void) { fake_us += 150; return fake_us & 0xFFFFF; }
 static char ui_log[16][96];
 static int alloc_ok = 1, blits, saves, restores;
 static int has_boot, has_safe, ticks, mkdirs, texts, logs, screen_up, logs_gui;
@@ -31,6 +34,7 @@ int plat_log_append(const char *p, const char *l)
         logs_gui++;
         return 0;
     }
+    if (!strncmp(l, "perf", 4)) { if (nperf < 24) snprintf(perf_log[nperf], 96, "%s", l); nperf++; return 0; }
     if (!strncmp(l, "pal", 3)) { npal++; return 0; }
     if (!strncmp(l, "trash", 5) || !strncmp(l, "menu", 4) || !strncmp(l, "ui ", 3) || !strncmp(l, "button", 6) || !strncmp(l, "canon", 5) || !strncmp(l, "arrow", 5)) {
         if (nui < 16) snprintf(ui_log[nui], 96, "%s", l);

@@ -19,7 +19,7 @@ static void reset(void)
     ticks = mkdirs = texts = logs = logs_gui = led_on_count = led_state = props_started = 0;
     gui_state = gui_mode = 0; display_on = 1; on_sleep = 0; prop_delivered = 1;
     last_log[0] = last_text[0] = 0;
-    nui = blits = saves = restores = 0; suppress_on = suppress_calls = unsuppress_calls = 0; sel = 0; alloc_ok = 1; button_cb = 0;
+    nui = blits = saves = restores = nperf = 0; benched = perf_logged = 0; fake_us = 0; suppress_on = suppress_calls = unsuppress_calls = 0; sel = 0; alloc_ok = 1; button_cb = 0;
     fb = under = 0; ui_open = panel_drawn = 0; head = tail = 0; logged = 0;
     dx0 = dy0 = dx1 = dy1 = 0;
     CHECK(tf_ui_init());
@@ -180,9 +180,11 @@ static void panel_redraws_every_500ms_while_open(void)
 {
     reset();
     button_cb(TRASH);
-    for (int i = 0; i < 11; i++) tick();
+    tick();                                    /* open: first draw plus the one-off bench's flushes */
+    int opened = blits;
+    for (int i = 0; i < 10; i++) tick();
     CHECK_EQ(saves, 1);
-    CHECK_EQ(blits, 3);                        /* open + 2 refreshes */
+    CHECK_EQ(blits - opened, 2);               /* then one refresh per 500 ms */
     CHECK_EQ(suppress_calls, 1);               /* suppressed once, not on every refresh */
 }
 
@@ -254,6 +256,39 @@ static void no_suppression_without_opening(void)
     CHECK_EQ(unsuppress_calls, 0);
 }
 
+/* Redraw timing: a bench of 20 full redraws at the first open of a boot, a summary at every close. */
+static void measures_and_logs_redraw_times(void)
+{
+    reset();
+    button_cb(TRASH); tick();
+    CHECK_EQ(nperf, 2);                                      /* bench: draw-to-buffer and full-flush */
+    CHECK(!strncmp(perf_log[0], "perf bench draw-to-buffer n=20 ", 31));   /* 20 runs, 150 us per fake clock read */
+    CHECK(strstr(perf_log[0], " min=150 avg=150 max=150 us"));
+    CHECK(!strncmp(perf_log[1], "perf bench full-flush n=20 ", 27));
+    button_cb(PLAT_BTN_DOWN); tick();
+    button_cb(TRASH); tick();
+    CHECK(nperf > 2);
+    int seen_move = 0, seen_save = 0, seen_restore = 0;
+    for (int i = 2; i < nperf && i < 24; i++) {
+        CHECK(!strncmp(perf_log[i], "perf close ", 11));
+        seen_move += strstr(perf_log[i], "highlight-move n=1 ") != 0;
+        seen_save += strstr(perf_log[i], "save-under n=1 ") != 0;
+        seen_restore += strstr(perf_log[i], "restore n=1 ") != 0;
+    }
+    CHECK_EQ(seen_move, 1); CHECK_EQ(seen_save, 1); CHECK_EQ(seen_restore, 1);
+    int before = nperf;
+    button_cb(TRASH); tick(); button_cb(TRASH); tick();      /* second session: no second bench */
+    for (int i = before; i < nperf && i < 24; i++)
+        CHECK(strstr(perf_log[i], "bench") == 0);
+}
+
+static void perf_log_is_capped(void)
+{
+    reset();
+    for (int i = 0; i < 40; i++) { button_cb(TRASH); tick(); button_cb(TRASH); tick(); }
+    CHECK(nperf <= PERF_LOG_MAX);
+}
+
 /* Through tf_run: a press at tick 5, a second at 20; overlay text only while closed. */
 static void script(int t)
 {
@@ -290,6 +325,8 @@ int main(void)
     RUN(arrows_pass_when_canon_owns_the_screen);
     RUN(suppress_pairs_with_restore_on_every_close_path);
     RUN(no_suppression_without_opening);
+    RUN(measures_and_logs_redraw_times);
+    RUN(perf_log_is_capped);
     RUN(full_loop);
     return TEST_RESULT;
 }

@@ -16,3 +16,9 @@ unsigned plat_palette_canon(int idx)
 {
     return (unsigned)LCD_Palette[3 * (idx & 0xFF) + 2];
 }
+
+/* ML src/timer.h: GET_DIGIC_TIMER() reads this 20-bit microsecond timer. */
+unsigned plat_us(void)
+{
+    return MEM(0xC0242014) & 0xFFFFF;
+}
