@@ -60,6 +60,15 @@ make test-lint      # guard self-test, including a build that must fail on a for
 ```
 To add a host test, drop a `tests/host/test_<name>.c` that uses `t3i_test.h`. It is picked up automatically.
 
+### JPEG codec (M4, host only)
+```
+make jpeg-tool                                   # build/host/t3i-jpeg
+build/host/t3i-jpeg roundtrip FILE.JPG...        # decode + re-encode, must say IDENTICAL
+build/host/t3i-jpeg grain IN.JPG build/OUT.JPG --strength 4 --size 1.5 --seed 1
+T3I_JPEG_DIRS="dirA:dirB" make test-host         # also round-trips every .JPG in those folders (skipped if unset)
+```
+Design, results and the halation note: `docs/m4-codec.md`. Camera photos never go in the repo.
+
 ### Emulator (qemu-eos)
 ```
 make qemu-image                 # build the Docker image t3i-film/qemu-eos:4.2.1 (first time about 7 min on the T440p)
