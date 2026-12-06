@@ -2,6 +2,7 @@
 #
 #   make              build/AUTOEXEC.BIN (camera build) + forbidden-stub lint
 #   make qemu-build   build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (hangs real cameras!)
+#   make qemu-build QEMU_DISPLAY_ON=y   same, but the display always counts as on (idle-screen proof runs)
 #   make sd-image     build/sd.img (emulator card with the qemu build); sd-image-safe adds T3IFILM/SAFE
 #   make test         host unit tests + lint self-test + lint on the camera build
 #   make qemu-image   build the qemu-eos Docker image (slow, once)
@@ -48,13 +49,16 @@ APP_INC := -Isrc/plat
 INC     := -I$(PLATFORM_DIR) -I$(ML)/src -I$(ML)/include $(APP_INC)
 ifeq ($(CONFIG_QEMU),y)
     CFLAGS += -DCONFIG_QEMU
+    ifeq ($(QEMU_DISPLAY_ON),y)
+        CFLAGS += -DT3I_FAKE_DISPLAY_ON
+    endif
 endif
 # gcc 16 warns on one ML line (reboot.c busy_wait); keep vendor code byte-identical.
 VENDOR_CFLAGS := -Wno-error=unused-but-set-variable
 
 # --- payload ("magiclantern" in ML terms): relocated to RESTARTSTART, runs inside DryOS ---
 # entry.o must be first so copy_and_restart is the first code.
-PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o font_direct.o plat_boot.o main.o)
+PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o font_direct.o plat_boot.o plat_gui.o main.o)
 # --- loader (autoexec.bin at AUTOEXEC_BASE): checks fw signature, copies payload ---
 # footer.o must be last so xor_chk finds the footer at the end.
 LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cache.o)

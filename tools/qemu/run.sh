@@ -18,6 +18,7 @@ TIMEOUT=0
 SHOT=""
 SHOT_AFTER=0
 MONCMDS=""
+MONAT=()
 
 usage() {
     cat <<EOF
@@ -37,6 +38,8 @@ Emulate the Canon 600D in qemu-eos v4.2.1 (Docker image $IMAGE).
                    screen to F (.ppm; also F with .png if ImageMagick is installed)
   --mon CMD        also run this QEMU monitor command at the same moment (repeatable);
                    files it writes go to build/qemu-run/, e.g. --mon "pmemsave 0x2007100 518400 vram.bin"
+  --mon-at SECS CMD  run a monitor command SECS seconds after start (repeatable, any order),
+                   e.g. --mon-at 40 "sendkey menu" --mon-at 45 "pmemsave 0x2007100 518400 menu.bin"
   -d FLAGS         qemu -d log flags, e.g. -d io,int
   --version        print the qemu version and check the 600D machine exists
                    (no ROM needed)
@@ -65,6 +68,7 @@ while [ $# -gt 0 ]; do
         --timeout) TIMEOUT=${2:?}; shift 2 ;;
         --screendump) SHOT=${2:?}; shift 2 ;;
         --mon)     MONCMDS+="${2:?}"$'\n'; shift 2 ;;
+        --mon-at)  MONAT+=("${2:?}|${3:?}"); shift 3 ;;
         --shot-after) SHOT_AFTER=${2:?}; shift 2 ;;
         --version)
             docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE missing; run: make qemu-image"
@@ -121,15 +125,22 @@ fi
 NAME=t3i-qemu-$$
 HELPERS=()
 [ -z "$SHOT" ] || MONCMDS="screendump /work/shot.ppm"$'\n'"$MONCMDS"
-if [ -n "$MONCMDS" ]; then
-    [ "$SHOT_AFTER" -gt 0 ] || SHOT_AFTER=$(( TIMEOUT > 0 ? TIMEOUT / 2 : 20 ))
+send_mon() {  # send_mon NAME "cmd\ncmd": talk to the monitor socket inside the container
+    docker exec "$1" python3 -c "import socket,sys,time;s=socket.socket(socket.AF_UNIX);s.connect('/work/mon.sock');s.sendall((sys.argv[1]+'\\n').encode());time.sleep(0.5)" "$2" >/dev/null 2>&1 || true
+}
+if [ -n "$MONCMDS" ] || [ ${#MONAT[@]} -gt 0 ]; then
     rm -f -- "$WORK/mon.sock" "$WORK/shot.ppm"
     QEMU_ARGS+=(-monitor "unix:/work/mon.sock,server,nowait")
-    ( sleep "$SHOT_AFTER"
-      docker exec "$NAME" python3 -c "import socket,sys,time;s=socket.socket(socket.AF_UNIX);s.connect('/work/mon.sock');s.sendall((sys.argv[1]+'\\n').encode());time.sleep(2)" "$MONCMDS" >/dev/null 2>&1 || true
-    ) &
+fi
+if [ -n "$MONCMDS" ]; then
+    [ "$SHOT_AFTER" -gt 0 ] || SHOT_AFTER=$(( TIMEOUT > 0 ? TIMEOUT / 2 : 20 ))
+    ( sleep "$SHOT_AFTER"; send_mon "$NAME" "$MONCMDS" ) &
     HELPERS+=($!)
 fi
+for m in "${MONAT[@]}"; do
+    ( sleep "${m%%|*}"; send_mon "$NAME" "${m#*|}" ) &
+    HELPERS+=($!)
+done
 if [ "$TIMEOUT" -gt 0 ]; then
     ( sleep "$TIMEOUT"; docker stop -t 2 "$NAME" >/dev/null 2>&1 || true ) &
     HELPERS+=($!)

@@ -45,6 +45,32 @@ int plat_screen_ready(void);
 /* Draw text with the built-in 8x8 font, enlarged by an integer scale. */
 void plat_text(int x, int y, int color, int scale, const char *text);
 
+/* --- What Canon's GUI is showing (architecture §4.3). Values are Magic Lantern's, 600D. --- */
+
+/* Property IDs plat_prop_get can answer: only these are watched (the 600D has no
+ * prop_get_value stub, so plat follows them with a property slave). */
+#define PLAT_PROP_GUI_STATE 0x80020000  /* ML PROP_GUI_STATE */
+
+/* gui_state values: 0 idle (shooting screen, LV), 1 PLAY/MENU, 2 menu->disp, 3 quick review,
+ * 9 Q menu, 12 quick review zoom. Only 0 is idle. */
+#define PLAT_GUI_STATE_IDLE 0
+/* Canon's GUI mode: 0 idle, 1 PLAY, 2 MENU, 0x1F Q (unavi), 4/5/8/9... settings dialogs. */
+#define PLAT_GUI_MODE_IDLE 0
+
+/* Start following the watched properties. Call once from one of our tasks, after Canon's
+ * init is done (the card being up is a good sign). Safe to call again: it does nothing. */
+void plat_props_start(void);
+
+/* Latest value of a watched property: 0 and *value set, or -1 if the property is not
+ * watched or Canon has not delivered it yet. */
+int plat_prop_get(unsigned id, int *value);
+
+/* Canon's current GUI mode (ML CURRENT_GUI_MODE). */
+int plat_gui_mode(void);
+
+/* 1 if Canon's display is on (ML DISPLAY_IS_ON), 0 if it is blanked. */
+int plat_display_on(void);
+
 /* Provided by the app (src/app/). Called once, right after Canon's init_task. */
 void app_main(void);
 

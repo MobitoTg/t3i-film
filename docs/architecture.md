@@ -170,7 +170,7 @@ SD card (FAT32, bootable bytes)          Camera RAM (DryOS)
 - **Flicker control:**
   - Draw into an off-screen 720x480 byte buffer, then copy the dirty rectangles into VRAM.
   - Redraw on Canon's refresh events (`GMT_LOCAL_DIALOG_REFRESH_LV 0x34`, `GMT_OLC_INFO_CHANGED 0x61`).
-  - While a Canon dialog (MENU, Q, PLAY) is active, our overlay stays hidden. `CURRENT_GUI_MODE` and `PROP_GUI_STATE` tell us when.
+  - While a Canon dialog (MENU, Q, PLAY, review) is active, or the display is off, our overlay stays hidden. Implemented in M2 slice 1 (`plat_gui.c`, `tf_should_draw` in `src/app/main.c`), with ML's own signals on the 600D: `PROP_GUI_STATE 0x80020000` (a property slave), `CURRENT_GUI_MODE` (`*(int*)0x3ef4`) and `DISPLAY_IS_ON` (`DISPLAY_STATEOBJ` at 0x2480, `current_state != 0`). We draw only when gui_state is 0, gui mode is 0 and the display is on; `tf_ui` polls every 100 ms.
   - ML's `canon_gui_disable_front_buffer()` / `WINSYS_BMP_DIRTY_BIT_NEG (0xad80+0x2C)` trick redirects Canon's drawing while ML's menu is open. We implement our own equivalent for our full-screen menus, as an M2 spike.
 
 ### 4.4 Capture notification

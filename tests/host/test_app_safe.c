@@ -5,38 +5,11 @@
 #define VERSION "testhash"
 #include "../../src/app/main.c"
 
-/* --- fake plat: a tiny card plus a call log --- */
-static int has_boot, has_safe, ticks, mkdirs, texts, logs, screen_up;
-static char last_log[128], last_text[64];
-
-void plat_sleep(int ms) { (void)ms; ticks++; }
-void plat_task(const char *n, int p, int s, void (*f)(void *), void *a) { (void)n; (void)p; (void)s; (void)f; (void)a; }
-static int led_on_count, led_state;
-void plat_led(int on) { led_state = on; if (on) led_on_count++; }
-int plat_file_exists(const char *p)
-{
-    if (!strcmp(p, "B:/AUTOEXEC.BIN")) return has_boot;
-    if (!strcmp(p, "B:/T3IFILM/SAFE")) return has_safe;
-    return 0;
-}
-int plat_mkdir(const char *p) { (void)p; mkdirs++; return 0; }
-int plat_log_append(const char *p, const char *l)
-{
-    CHECK(!strcmp(p, "B:/T3IFILM/LOG.TXT"));
-    logs++;
-    snprintf(last_log, sizeof last_log, "%s", l);
-    return 0;
-}
-int plat_screen_ready(void) { return screen_up; }
-void plat_text(int x, int y, int c, int s, const char *t)
-{
-    (void)x; (void)y; (void)c; (void)s;
-    texts++;
-    snprintf(last_text, sizeof last_text, "%s", t);
-}
+#include "fake_plat.h"
 
 static void reset(int boot, int safe, int screen)
 {
+    gui_state = gui_mode = 0; display_on = 1; on_sleep = 0; props_started = logs_gui = 0;
     has_boot = boot; has_safe = safe; screen_up = screen;
     ticks = mkdirs = texts = logs = led_on_count = led_state = 0;
     last_log[0] = last_text[0] = 0;
@@ -47,7 +20,8 @@ static void normal_boot_logs_and_draws(void)
     reset(1, 0, 1);
     CHECK_EQ(tf_run(3), TF_OK);
     CHECK_EQ(logs, 1);
-    CHECK_EQ(texts, 3);
+    CHECK_EQ(texts, 1);  /* drawn at once, then refreshed every 500 ms */
+    CHECK_EQ(props_started, 1);
     CHECK(!strcmp(last_log, "t3i-film testhash started"));
     CHECK(!strcmp(last_text, "t3i-film testhash"));
     CHECK_EQ(led_on_count, 2);  /* two blinks, LED left off */
@@ -62,6 +36,8 @@ static void safe_file_means_no_log_no_draw_no_dir(void)
     CHECK_EQ(texts, 0);
     CHECK_EQ(mkdirs, 0);
     CHECK_EQ(led_on_count, 0);
+    CHECK_EQ(props_started, 0);  /* SAFE: no property registration either */
+    CHECK_EQ(logs_gui, 0);
 }
 
 static void card_never_up_does_nothing(void)

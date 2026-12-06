@@ -52,6 +52,10 @@ NSTUB(0xFF1E6254, _FIO_OpenFile)
 NSTUB(0xFF1E74B0, _FIO_FindFirstEx)
 NSTUB(0xFF1E7684,  FIO_FindClose)
 
+/** Properties (plat_props_start) **/
+NSTUB(0xFF05BE6C, _prop_cleanup)
+NSTUB(0xFF05BD4C,  prop_register_slave)                     // called by"GUI_RegisterPropertySlave"
+
 /** Screen **/
 NSTUB(   0x1DB6C,  bmp_vram_info)
 

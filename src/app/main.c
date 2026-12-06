@@ -1,5 +1,6 @@
 /*
- * M1 app: honour T3IFILM/SAFE, otherwise draw "t3i-film <build>" and log a line.
+ * M1/M2 app: honour T3IFILM/SAFE, otherwise draw "t3i-film <build>" and log a line,
+ * and step aside whenever Canon's own screens (MENU, Q, PLAY, review) or a blank display are up.
  *
  * app_main() runs inside Canon's init_task, before the card is mounted, so it
  * cannot read the SAFE file itself. It starts one task, tf_ui, and that task
@@ -20,6 +21,7 @@
 #define LOG_FILE   APP_DIR "/LOG.TXT"
 
 #define CARD_WAIT_TICKS 300   /* x100 ms: give up after 30 s and leave the camera stock */
+#define LOG_STATE_MAX   64    /* GUI-state change lines per boot, so LOG.TXT cannot grow without bound */
 
 /* Two short blinks: a boot is visible with the screen off. SAFE blinks nothing
  * (docs name no safe-mode code, ui-inventory B8/SF5). */
@@ -31,6 +33,33 @@ static void boot_blink(void)
         plat_led(0);
         plat_sleep(150);
     }
+}
+
+int tf_should_draw(int gui_state, int gui_mode, int display_on)
+{
+    return display_on && gui_state == PLAT_GUI_STATE_IDLE && gui_mode == PLAT_GUI_MODE_IDLE;
+}
+
+static char *put_str(char *p, const char *s)
+{
+    while (*s)
+        *p++ = *s++;
+    *p = 0;
+    return p;
+}
+
+static char *put_int(char *p, int v)
+{
+    char tmp[12];
+    int n = 0;
+    unsigned u = v < 0 ? 0u - (unsigned)v : (unsigned)v;
+    do { tmp[n++] = '0' + u % 10; u /= 10; } while (u);
+    if (v < 0)
+        *p++ = '-';
+    while (n)
+        *p++ = tmp[--n];
+    *p = 0;
+    return p;
 }
 
 int tf_run(int frames)
@@ -52,10 +81,40 @@ int tf_run(int frames)
     for (tries = 0; !plat_screen_ready() && tries < CARD_WAIT_TICKS; tries++)
         plat_sleep(100);
 
-    /* Canon repaints its own screens now and then, so redraw while we run. */
+    plat_props_start();
+
+    /* Poll Canon's GUI state every 100 ms. Draw as soon as the screen is ours again
+     * (so a return from MENU shows within ~200 ms), then refresh every 500 ms because
+     * Canon repaints its own screens now and then. */
+    int shown = 0, since = 0, last_key = -1, logged = 0;
     for (int i = 0; frames < 0 || i < frames; i++) {
-        plat_text(24, 24, PLAT_COLOR_WHITE, 3, "t3i-film " VERSION);
-        plat_sleep(500);
+        int gs = PLAT_GUI_STATE_IDLE;       /* ML's default until Canon delivers a value */
+        plat_prop_get(PLAT_PROP_GUI_STATE, &gs);
+        int gm = plat_gui_mode(), on = plat_display_on();
+        int draw = tf_should_draw(gs, gm, on);
+
+        int key = (gs & 0xFF) | (gm & 0xFF) << 8 | on << 16;
+        if (key != last_key && logged < LOG_STATE_MAX) {
+            char line[64];
+            char *p = put_str(line, "gui state=");
+            p = put_int(p, gs);
+            p = put_str(p, " mode=");
+            p = put_int(p, gm);
+            p = put_str(p, " display=");
+            p = put_int(p, on);
+            put_str(p, draw ? " draw" : " hide");
+            plat_log_append(LOG_FILE, line);
+            logged++;
+        }
+        last_key = key;
+
+        if (draw && (!shown || since >= 5)) {
+            plat_text(24, 24, PLAT_COLOR_WHITE, 3, "t3i-film " VERSION);
+            since = 0;
+        }
+        since++;
+        shown = draw;
+        plat_sleep(100);
     }
     return TF_OK;
 }
