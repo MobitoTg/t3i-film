@@ -1,3 +1,4 @@
+#include <string.h>
 #include "fmath.h"
 #include "halation.h"
 
@@ -11,14 +12,15 @@
 
 size_t hal_cells(const jc_info *in) { return (size_t)in->mcus_x * in->comp[0].h * in->mcus_y * in->comp[0].v; }
 
-int hal_init(hal_t *h, const jc_info *in, uint16_t *a, uint16_t *b, float strength, float threshold, float radius_px, uint32_t seed)
+int hal_init(hal_t *h, const jc_info *in, uint8_t *plane, float strength, float threshold, float radius_px, uint32_t seed)
 {
     if (in->ncomp != 3 || in->comp[1].h > in->comp[0].h || in->comp[1].v > in->comp[0].v ||
         in->comp[0].h % in->comp[1].h || in->comp[0].v % in->comp[1].v || in->comp[2].h != in->comp[1].h ||
         in->comp[2].v != in->comp[1].v)
         return JC_ERR_UNSUPPORTED;
-    h->info = in; h->g = a; h->tmp = b; h->seed = seed;
+    h->info = in; h->g = plane; h->seed = seed;
     h->bw = in->mcus_x * in->comp[0].h; h->bh = in->mcus_y * in->comp[0].v;
+    if (h->bw > HAL_LINE_MAX || h->bh > HAL_LINE_MAX) return JC_ERR_UNSUPPORTED;
     h->rx = in->comp[0].h / in->comp[1].h; h->ry = in->comp[0].v / in->comp[1].v;
     h->cbw = h->bw / h->rx; h->cbh = h->bh / h->ry;
     h->thr = threshold < 0 ? 0 : threshold > 254 ? 254 : (int)threshold;
@@ -28,14 +30,15 @@ int hal_init(hal_t *h, const jc_info *in, uint16_t *a, uint16_t *b, float streng
     return JC_OK;
 }
 
-static void box(const uint16_t *s, uint16_t *d, int len, int stride, int r)
+/* Box blur of one line of len values (radius r, edges repeated): src -> dst, both of len entries. */
+static void box(const uint8_t *s, uint8_t *d, int len, int r)
 {
     int32_t sum = 0; int w = 2 * r + 1;
-    for (int i = -r; i <= r; i++) sum += s[(i < 0 ? 0 : i >= len ? len - 1 : i) * stride];
+    for (int i = -r; i <= r; i++) sum += s[i < 0 ? 0 : i >= len ? len - 1 : i];
     for (int i = 0; i < len; i++) {
-        d[i * stride] = (uint16_t)((sum + w / 2) / w);
+        d[i] = (uint8_t)((sum + w / 2) / w);
         int a = i + r + 1, o = i - r;
-        sum += s[(a >= len ? len - 1 : a) * stride] - s[(o < 0 ? 0 : o) * stride];
+        sum += s[a >= len ? len - 1 : a] - s[o < 0 ? 0 : o];
     }
 }
 
@@ -60,12 +63,18 @@ int hal_analyze(hal_t *h, jc_work *w, jc_read rd, void *rctx)
                 for (int k = 1; k < 64; k++) { int64_t c = (int64_t)blk[i][k] * q[k]; e2 += (uint64_t)(c * c); }
                 int hint = blk[i][0] * q[0] / 8 + 128 + (int)(isqrt64(e2) * STD_NUM / 16);   /* std = sqrt(e2)/8 */
                 int ex = hint - h->thr; ex = ex < 0 ? 0 : ex > span ? span : ex;
-                h->g[by * h->bw + bx] = (uint16_t)(ex * 4080 / span);      /* Q4, 0..255 */
+                h->g[by * h->bw + bx] = (uint8_t)(ex * 255 / span);        /* 0..255 */
             }
         }
+    /* in place, one line at a time through a small buffer */
+    uint8_t line[HAL_LINE_MAX], out[HAL_LINE_MAX];
     for (int pass = 0; pass < 3; pass++) {
-        for (int y = 0; y < h->bh; y++) box(h->g + y * h->bw, h->tmp + y * h->bw, h->bw, 1, h->rad);
-        for (int x = 0; x < h->bw; x++) box(h->tmp + x, h->g + x, h->bh, h->bw, h->rad);
+        for (int y = 0; y < h->bh; y++) { uint8_t *row = h->g + y * h->bw; box(row, out, h->bw, h->rad); memcpy(row, out, (size_t)h->bw); }
+        for (int x = 0; x < h->bw; x++) {
+            for (int y = 0; y < h->bh; y++) line[y] = h->g[y * h->bw + x];
+            box(line, out, h->bh, h->rad);
+            for (int y = 0; y < h->bh; y++) h->g[y * h->bw + x] = out[y];
+        }
     }
     return JC_OK;
 }
@@ -75,11 +84,11 @@ static int cl(int v, int hi) { return v < 0 ? 0 : v >= hi ? hi - 1 : v; }
 /* Glow at a block of component c (0 luma, 1/2 chroma), pixel levels in Q12. Chroma blocks average the luma blocks they cover. */
 static int32_t glow(const hal_t *h, int c, int x, int y)
 {
-    if (!c) return (int32_t)h->g[cl(y, h->bh) * h->bw + cl(x, h->bw)] * h->str_q8;
+    if (!c) return ((int32_t)h->g[cl(y, h->bh) * h->bw + cl(x, h->bw)] << 4) * h->str_q8;   /* Q4 -> Q12 levels */
     x = cl(x, h->cbw); y = cl(y, h->cbh);
     int32_t s = 0;
     for (int j = 0; j < h->ry; j++) for (int i = 0; i < h->rx; i++) s += h->g[(y * h->ry + j) * h->bw + x * h->rx + i];
-    return s / (h->rx * h->ry) * h->str_q8;
+    return ((s << 4) / (h->rx * h->ry)) * h->str_q8;
 }
 
 static int64_t fdiv(int64_t a, int64_t b) { int64_t q = a / b; return (a % b && ((a < 0) != (b < 0))) ? q - 1 : q; }

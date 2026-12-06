@@ -90,13 +90,13 @@ static int cmd_grain(int argc, char **argv)
     jc_info info; int rc = jc_parse_mem(&info, b, n);
     if (rc) { fprintf(stderr, "parse failed %d\n", rc); fclose(o); remove(tmp); return 1; }
     grain_t g; grain_init(&g, &info, seed, strength, size);
-    hal_t hal; uint16_t *pa = NULL, *pb = NULL; combo_t cmb = { NULL, strength > 0 ? &g : NULL };
+    hal_t hal; uint8_t *pa = NULL; combo_t cmb = { NULL, strength > 0 ? &g : NULL };
     sink_t s = { b, 0, 0, 0, o };
     double t0 = now();
     if (hs > 0) {
         jc_work *wk = malloc(sizeof *wk); jc_mem mm = { b, n, 0, 0 };
-        pa = malloc(hal_cells(&info) * 2); pb = malloc(hal_cells(&info) * 2);
-        if (!pa || !pb || (rc = hal_init(&hal, &info, pa, pb, hs, ht, hr, seed)) || (rc = hal_analyze(&hal, wk, jc_mem_read, &mm)))
+        pa = malloc(hal_cells(&info));
+        if (!pa || (rc = hal_init(&hal, &info, pa, hs, ht, hr, seed)) || (rc = hal_analyze(&hal, wk, jc_mem_read, &mm)))
             { fprintf(stderr, "halation failed rc=%d\n", rc); fclose(o); remove(tmp); return 1; }
         free(wk); cmb.h = &hal;
     }
@@ -107,7 +107,7 @@ static int cmd_grain(int argc, char **argv)
     if (rename(tmp, argv[1])) { perror("rename"); return 1; }
     fprintf(stderr, "grain %.1f/%.1f seed=%u halation %.2f/thr %.0f/r %.0fpx: %.3f s (halation pass 1: %.3f s), %zu -> %zu bytes, peak RSS %ld KiB\n",
             strength, size, seed, hs, ht, hr, dt, t1 - t0, n, s.pos, maxrss_kb());
-    free(pa); free(pb); free(b); return 0;
+    free(pa); free(b); return 0;
 }
 
 int main(int argc, char **argv)

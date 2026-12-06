@@ -115,7 +115,7 @@ static int file_cb(const char *name, void *arg)
 
 /* --- working memory: kept for the session (plat_alloc never frees) and reused by later runs --- */
 static jc_work *wk;
-static uint16_t *pa, *pb;
+static uint8_t *plane;
 static unsigned plane_cells;
 
 typedef struct { hal_t *h; grain_t *g; unsigned n; } combo_t;
@@ -178,7 +178,7 @@ int tf_dev_run(void)
         dlog(line, 0); say("Not enough memory (LOG.TXT)", 0); return TF_DEV_NO_MEM;
     }
 
-    /* pass 0: headers, to size the halation planes and to refuse non-baseline files before anything is written */
+    /* pass 0: headers, to size the halation plane and to refuse non-baseline files before anything is written */
     rd_t rd;
     rd.h = plat_fopen_r(src);
     if (!rd.h) { fail(TF_DEV_READ, "Cannot read the source JPEG", 0); return TF_DEV_READ; }
@@ -187,28 +187,28 @@ int tf_dev_run(void)
     if (rc == JC_ERR_UNSUPPORTED || rc == JC_ERR_FORMAT) { fail(TF_DEV_NOT_BASELINE, "Not a baseline JPEG: left alone", 0); return TF_DEV_NOT_BASELINE; }
     if (rc) { fail(TF_DEV_READ, "Cannot read the source JPEG", 0); return TF_DEV_READ; }
     unsigned cells = (unsigned)hal_cells(&wk->info);
-    if (cells > plane_cells) {                         /* a bigger image than any before: new planes (the old ones stay) */
-        uint16_t *a = plat_alloc(cells * 2), *b = a ? plat_alloc(cells * 2) : 0;
-        if (!a || !b) {
-            p = tf_put_str(line, "no memory: need 2 x "); p = tf_put_int(p, (int)(cells * 2)); p = tf_put_str(p, " bytes for the halation planes");
+    if (cells > plane_cells) {                         /* a bigger image than any before: a new plane (the old one stays) */
+        uint8_t *a = plat_alloc(cells);
+        if (!a) {
+            p = tf_put_str(line, "no memory: need "); p = tf_put_int(p, (int)cells); p = tf_put_str(p, " bytes for the halation plane");
             dlog(line, 0); say("Not enough memory (LOG.TXT)", 0); return TF_DEV_NO_MEM;
         }
-        pa = a; pb = b; plane_cells = cells;
+        plane = a; plane_cells = cells;
     }
     int num = 0;
     for (int i = 4; i < 8; i++) num = num * 10 + (best_file[i] - '0');
 
     static hal_t hal;
     static grain_t gr;
-    rc = hal_init(&hal, &wk->info, pa, pb, HAL_STRENGTH, HAL_THRESHOLD, HAL_RADIUS_PX, (uint32_t)num);
+    rc = hal_init(&hal, &wk->info, plane, HAL_STRENGTH, HAL_THRESHOLD, HAL_RADIUS_PX, (uint32_t)num);
     if (rc) { fail(TF_DEV_NOT_BASELINE, "Not a 3-component JPEG: left alone", 0); return TF_DEV_NOT_BASELINE; }
     grain_init(&gr, &wk->info, (uint32_t)num, GRAIN_STRENGTH, GRAIN_SIZE);
 
     p = tf_put_str(line, best_file); p = tf_put_str(p, " ");
     p = tf_put_int(p, wk->info.width); p = tf_put_str(p, "x"); p = tf_put_int(p, wk->info.height);
-    p = tf_put_str(p, ": working memory "); p = tf_put_int(p, (int)(sizeof *wk) + (int)(plane_cells * 4));
+    p = tf_put_str(p, ": working memory "); p = tf_put_int(p, (int)(sizeof *wk) + (int)plane_cells);
     p = tf_put_str(p, " bytes (codec "); p = tf_put_int(p, (int)sizeof *wk);
-    p = tf_put_str(p, ", planes "); p = tf_put_int(p, (int)(plane_cells * 4)); tf_put_str(p, ")");
+    p = tf_put_str(p, ", halation plane "); p = tf_put_int(p, (int)plane_cells); tf_put_str(p, ")");
     dlog("start ", line);
 
     /* pass 1: halation analysis */

@@ -138,7 +138,7 @@ static int hal_analyze_mem(hal_t *h, const uint8_t *b, size_t n)
 
 static void test_halation(void)
 {
-    static mem_t img, a, b, c; static uint16_t pa[64], pb[64]; static uint16_t pa2[64], pb2[64];
+    static mem_t img, a, b, c; static uint8_t pa[64], pa2[64];
     jc_info info; hal_t h;
     header(&img, 64, 16, 0); jc_parse_mem(&info, img.b, img.n);
     CHECK(hal_cells(&info) <= 64);
@@ -149,11 +149,11 @@ static void test_halation(void)
         jc_enc_mcu(&e, t);
     }
     jc_enc_finish(&e); img.b[img.n++] = 0xFF; img.b[img.n++] = 0xD9;
-    CHECK_EQ(hal_init(&h, &info, pa, pb, 1.f, 150.f, 16.f, 3), 0);
+    CHECK_EQ(hal_init(&h, &info, pa, 1.f, 150.f, 16.f, 3), 0);
     CHECK_EQ(hal_analyze_mem(&h, img.b, img.n), 0);
     a.n = 0; CHECK_EQ(jc_process_mem(img.b, img.n, hal_mcu, &h, mem_sink, &a, NULL), 0);
     CHECK(a.n != img.n || memcmp(a.b, img.b, a.n));                       /* it changed the picture */
-    hal_t h2; hal_init(&h2, &info, pa2, pb2, 1.f, 150.f, 16.f, 3); hal_analyze_mem(&h2, img.b, img.n);
+    hal_t h2; hal_init(&h2, &info, pa2, 1.f, 150.f, 16.f, 3); hal_analyze_mem(&h2, img.b, img.n);
     b.n = 0; CHECK_EQ(jc_process_mem(img.b, img.n, hal_mcu, &h2, mem_sink, &b, NULL), 0);
     CHECK(a.n == b.n && !memcmp(a.b, b.b, a.n));                          /* deterministic */
     /* the changed file must decode with our own decoder and glow never darkens */
@@ -167,7 +167,7 @@ static void test_halation(void)
     }
     CHECK(ok); free(dw);
     /* zero strength = identity */
-    hal_init(&h, &info, pa, pb, 0.f, 150.f, 16.f, 3); hal_analyze_mem(&h, img.b, img.n);
+    hal_init(&h, &info, pa, 0.f, 150.f, 16.f, 3); hal_analyze_mem(&h, img.b, img.n);
     c.n = 0; CHECK_EQ(jc_process_mem(img.b, img.n, hal_mcu, &h, mem_sink, &c, NULL), 0);
     CHECK(c.n == img.n && !memcmp(c.b, img.b, c.n));
 }
