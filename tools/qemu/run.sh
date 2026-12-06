@@ -14,6 +14,10 @@ BOOT=0
 DISPLAY_MODE=vnc
 VNC_PORT=5900
 DARGS=""
+TIMEOUT=0
+SHOT=""
+SHOT_AFTER=0
+MONCMDS=""
 
 usage() {
     cat <<EOF
@@ -28,6 +32,11 @@ Emulate the Canon 600D in qemu-eos v4.2.1 (Docker image $IMAGE).
                    Image files only: block devices and /run/media are refused.
   --boot           set the emulated bootflag, so AUTOEXEC.BIN on the card runs
   --display MODE   vnc (default, 127.0.0.1:$VNC_PORT) or none (headless)
+  --timeout SECS   stop the emulator after SECS seconds (exit 0). Default: run until killed.
+  --screendump F   at --shot-after SECS (default: half the timeout, else 20) save the emulated
+                   screen to F (.ppm; also F with .png if ImageMagick is installed)
+  --mon CMD        also run this QEMU monitor command at the same moment (repeatable);
+                   files it writes go to build/qemu-run/, e.g. --mon "pmemsave 0x2007100 518400 vram.bin"
   -d FLAGS         qemu -d log flags, e.g. -d io,int
   --version        print the qemu version and check the 600D machine exists
                    (no ROM needed)
@@ -53,6 +62,10 @@ while [ $# -gt 0 ]; do
         --boot)    BOOT=1; shift ;;
         --display) DISPLAY_MODE=${2:?}; shift 2 ;;
         -d)        DARGS=${2:?}; shift 2 ;;
+        --timeout) TIMEOUT=${2:?}; shift 2 ;;
+        --screendump) SHOT=${2:?}; shift 2 ;;
+        --mon)     MONCMDS+="${2:?}"$'\n'; shift 2 ;;
+        --shot-after) SHOT_AFTER=${2:?}; shift 2 ;;
         --version)
             docker image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE missing; run: make qemu-image"
             docker_run "$IMAGE" sh -c 'qemu-system-arm --version && echo "qemu-eos commit: $(cat /opt/qemu-eos/src/QEMU_EOS_COMMIT)" && qemu-system-arm -M help | grep -w 600D'
@@ -105,8 +118,42 @@ else
 fi
 [ -n "$DARGS" ] && QEMU_ARGS+=(-d "$DARGS")
 
+NAME=t3i-qemu-$$
+HELPERS=()
+[ -z "$SHOT" ] || MONCMDS="screendump /work/shot.ppm"$'\n'"$MONCMDS"
+if [ -n "$MONCMDS" ]; then
+    [ "$SHOT_AFTER" -gt 0 ] || SHOT_AFTER=$(( TIMEOUT > 0 ? TIMEOUT / 2 : 20 ))
+    rm -f -- "$WORK/mon.sock" "$WORK/shot.ppm"
+    QEMU_ARGS+=(-monitor "unix:/work/mon.sock,server,nowait")
+    ( sleep "$SHOT_AFTER"
+      docker exec "$NAME" python3 -c "import socket,sys,time;s=socket.socket(socket.AF_UNIX);s.connect('/work/mon.sock');s.sendall((sys.argv[1]+'\\n').encode());time.sleep(2)" "$MONCMDS" >/dev/null 2>&1 || true
+    ) &
+    HELPERS+=($!)
+fi
+if [ "$TIMEOUT" -gt 0 ]; then
+    ( sleep "$TIMEOUT"; docker stop -t 2 "$NAME" >/dev/null 2>&1 || true ) &
+    HELPERS+=($!)
+fi
+cleanup() {
+    [ ${#HELPERS[@]} -eq 0 ] || kill "${HELPERS[@]}" 2>/dev/null || true
+    if [ -n "$SHOT" ] && [ -s "$WORK/shot.ppm" ]; then
+        mkdir -p "$(dirname "$SHOT")"
+        cp -- "$WORK/shot.ppm" "${SHOT%.*}.ppm"
+        if command -v convert >/dev/null; then convert "$WORK/shot.ppm" "${SHOT%.*}.png" 2>/dev/null || true; fi
+        echo "run.sh: screendump saved to ${SHOT%.*}.ppm (+ .png if convert exists)" >&2
+    elif [ -n "$SHOT" ]; then
+        echo "run.sh: no screendump was taken" >&2
+    fi
+}
+trap cleanup EXIT
+
 TTY=(); [ -t 0 ] && TTY=(-it)
-exec docker run --rm "${TTY[@]}" --user "$(id -u):$(id -g)" "${NET[@]}" \
+set +e
+docker run --rm --name "$NAME" "${TTY[@]}" --user "$(id -u):$(id -g)" "${NET[@]}" \
     -e QEMU_EOS_WORKDIR=/roms \
     -v "$ROM_DIR:/roms:ro" -v "$SD_DIR:/sd" -v "$WORK:/work" -w /work \
     "$IMAGE" qemu-system-arm "${QEMU_ARGS[@]}"
+rc=$?
+# docker stop (our --timeout) ends the container with 137/143: that is a normal end.
+if [ "$TIMEOUT" -gt 0 ] && { [ $rc -eq 137 ] || [ $rc -eq 143 ]; }; then rc=0; fi
+exit $rc
