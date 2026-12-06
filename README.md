@@ -8,7 +8,7 @@ Our own add-on firmware for a Canon EOS Rebel T3i (600D, DIGIC 4) that makes it 
 - Ours: film recipe picker (color, contrast, WB shift, grain, sharpness), grain + halation, simple film-camera shooting screen, recipe files on the card.
 - Distinctly unique UI built through the team's design pipeline (Otis inventory -> Ryan direction -> Iris cook loop -> Forge -> Otis QA). Must not read as AI-made.
 - Hardware: 3" 720x480 3:2 vari-angle LCD, palette-limited bitmap overlay over live view, buttons only (4-way pad, SET, main dial, Q, MENU, INFO, PLAY, DISP, AV +/-), no touch.
-- Develop in the Magic Lantern QEMU fork (600D) before hardware arrives. Sacrificial body bought (KEH); mbito's own T3i stays untouched. SD: SanDisk 32GB SDHC (FAT32).
+- Develop in the Magic Lantern QEMU fork (600D) before hardware arrives. Sacrificial body bought (KEH); mbito's own T3i stays untouched. SD: 64GB card reformatted FAT32 on the PC (never format it in-camera; that reverts to exFAT).
 
 ## Decisions (mbito, 2026-12-01 23:52)
 - NO roll mode. Goal is to shoot in a way that mimics iconic vintage film cameras (Fuji, Leica, Canon) loaded with high-end film, while keeping the modern advantage of shooting as much as the card holds. No frame limits, no roll counters.
