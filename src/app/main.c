@@ -16,6 +16,9 @@
 #ifdef T3I_SELFTEST
 void tf_selftest(void);
 #endif
+#ifdef T3I_PROBE
+void tf_probe_start(void);
+#endif
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -65,6 +68,9 @@ int tf_run(int frames)
         plat_sleep(100);
 
     plat_props_start();
+#ifdef T3I_PROBE
+    tf_probe_start();                   /* M5 S0 body probe (make probe-build), never in the normal build */
+#endif
     if (!tf_ui_init())
         plat_log_append(TF_LOG_FILE, "ui off: no memory for the off-screen buffer");
     tf_rcp_init();

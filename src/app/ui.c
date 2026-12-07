@@ -97,9 +97,16 @@ static void close_for_canon(void)
     plat_canon_bmp_suppress(0);     /* Canon is about to draw: let it draw now, not 100 ms from now */
 }
 
+#ifdef T3I_PROBE
+void tf_probe_button(int code);
+#endif
+
 int tf_ui_button(int code)
 {
     int gs, gm, on;
+#ifdef T3I_PROBE
+    tf_probe_button(code);
+#endif
 
     if (ui_open && !is_user_button(code)) {
         if (code == PLAT_BTN_FULLSHUTTER) {   /* Canon's review is about to show: give the screen back */

@@ -65,6 +65,13 @@ void plat_props_start(void);
  * watched or Canon has not delivered it yet. */
 int plat_prop_get(unsigned id, int *value);
 
+/* Number of deliveries Canon has made of a watched property so far (wraps at 2^31); a change means "it was
+ * delivered again", even when the value is the same. 0 if not watched or never delivered. */
+unsigned plat_prop_seq(unsigned id);
+
+/* Canon's half-shutter flag (ML HALFSHUTTER_PRESSED, RAM 0x1bdc on the 600D): 1 while held. */
+int plat_halfshutter(void);
+
 /* Canon's current GUI mode (ML CURRENT_GUI_MODE). */
 int plat_gui_mode(void);
 

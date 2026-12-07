@@ -1,6 +1,7 @@
 # t3i-film: add-on firmware for the Canon EOS 600D (fw 1.0.2).
 #
 #   make              build/AUTOEXEC.BIN (camera build) + forbidden-stub lint
+#   make probe-build  build/probe/AUTOEXEC.BIN: camera build that also runs the M5 S0 probe (separate from the product build)
 #   make qemu-build   build/qemu/AUTOEXEC.BIN with CONFIG_QEMU (hangs real cameras!)
 #   make qemu-build QEMU_DISPLAY_ON=y   same, but the display always counts as on (idle-screen proof runs)
 #   make qemu-build QEMU_SELFTEST=y      same, plus the M3 emulator proof run: apply every sample recipe, restore, dump to LOG.TXT
@@ -39,6 +40,11 @@ FONT_SIZES ?= title:32,body:22,small:16
 PYTHON     ?= build/venv/bin/python
 
 GIT_ID  := $(shell git describe --always --dirty 2>/dev/null || echo nogit)
+# M5 S0 body probe: `make probe-build`. Separate output dir, version shows "-probe", never the default.
+PROBE ?= n
+ifeq ($(PROBE),y)
+    GIT_ID := $(GIT_ID)-probe
+endif
 
 # Compiler flags as in ML's Makefile.globals + platform/Makefile, with FATAL_WARNINGS=y.
 CFLAGS := -Os -D__ARM__ -nostdlib -march=$(PLATFORM_ARCH) -std=gnu99 -ggdb3 \
@@ -55,6 +61,9 @@ CFLAGS := -Os -D__ARM__ -nostdlib -march=$(PLATFORM_ARCH) -std=gnu99 -ggdb3 \
 # App code sees plat.h only (architecture §3); everything else also sees ML + platform headers.
 APP_INC := -Isrc/plat
 INC     := -I$(PLATFORM_DIR) -I$(ML)/src -I$(ML)/include $(APP_INC)
+ifeq ($(PROBE),y)
+    CFLAGS += -DT3I_PROBE
+endif
 ifeq ($(CONFIG_QEMU),y)
     CFLAGS += -DCONFIG_QEMU
     ifeq ($(QEMU_DISPLAY_ON),y)
@@ -69,7 +78,7 @@ VENDOR_CFLAGS := -Wno-error=unused-but-set-variable
 
 # --- payload ("magiclantern" in ML terms): relocated to RESTARTSTART, runs inside DryOS ---
 # entry.o must be first so copy_and_restart is the first code.
-PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o plat_gui.o plat_palette.o plat_prop.o plat_file.o propguard.o main.o ui.o palette.o gfx.o font_data.o fmt.o recipe.o cfg.o rcp.o develop.o jpegc.o grain.o halation.o$(if $(filter y,$(QEMU_SELFTEST)), selftest.o))
+PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o plat_gui.o plat_palette.o plat_prop.o plat_file.o propguard.o main.o ui.o palette.o gfx.o font_data.o fmt.o recipe.o cfg.o rcp.o develop.o jpegc.o grain.o halation.o$(if $(filter y,$(QEMU_SELFTEST)), selftest.o)$(if $(filter y,$(PROBE)), probe.o))
 # --- loader (autoexec.bin at AUTOEXEC_BASE): checks fw signature, copies payload ---
 # footer.o must be last so xor_chk finds the footer at the end.
 LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cache.o)
@@ -77,7 +86,7 @@ LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cach
 LINT_INPUTS = $(PLATFORM_DIR)/stubs.S $(PAYLOAD_OBJS) $(LOADER_OBJS) $(BUILD)/footer.o \
               $(BUILD)/magiclantern $(BUILD)/autoexec $(BUILD)/AUTOEXEC.BIN
 
-.PHONY: jpeg-tool fonts preview all lint qemu-build sd-image sd-image-safe test test-host test-lint qemu-image qemu-help clean
+.PHONY: probe-build jpeg-tool fonts preview all lint qemu-build sd-image sd-image-safe test test-host test-lint qemu-image qemu-help clean
 .DELETE_ON_ERROR:
 
 all: $(BUILD)/lint.ok
@@ -142,6 +151,11 @@ $(BUILD)/lint.ok: $(LINT_INPUTS) tools/lint-forbidden-stubs.sh
 lint:
 	@rm -f $(BUILD)/lint.ok
 	@$(MAKE) --no-print-directory $(BUILD)/lint.ok
+
+# Body probe for M5 slice S0 (docs/m5-queue.md): build/probe/AUTOEXEC.BIN logs property deliveries, half-shutter and
+# card-timing facts to T3IFILM/PROBE.TXT. A camera build (not qemu), off in every other target.
+probe-build:
+	$(MAKE) BUILD=build/probe PROBE=y
 
 qemu-build:
 	$(MAKE) BUILD=build/qemu CONFIG_QEMU=y

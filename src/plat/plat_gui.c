@@ -14,6 +14,9 @@
  */
 #include "dryos.h"
 #include "plat.h"
+#ifdef T3I_PROBE
+#include "plat_probe.h"
+#endif
 
 /* Canon stubs (stubs.S); prototypes as in ML's property.h and property.c. */
 extern void prop_register_slave(
@@ -25,7 +28,11 @@ extern void *_prop_cleanup(void *token, int property);
 /* Properties we follow. One slot each; add an ID here to watch another property. Every delivery is
  * kept as raw bytes with its length (plat_prop_read), which is how the M3 safety layer knows Canon's
  * current value and length without a prop_get_value stub. Ints are read from the first word. */
+#ifdef T3I_PROBE
+#define WATCH_MAX_LEN 0x60      /* the battery report is 96 bytes */
+#else
 #define WATCH_MAX_LEN 0x20
+#endif
 static const unsigned watch_ids[] = {
     PLAT_PROP_GUI_STATE, PLAT_PROP_SHOOTING_MODE, PLAT_PROP_LV_ACTION,
     PLAT_PROP_MVR_REC_START, PLAT_PROP_JOB_STATE,
@@ -34,6 +41,10 @@ static const unsigned watch_ids[] = {
     PLAT_PROP_PICSET_STD + 3, PLAT_PROP_PICSET_STD + 4, PLAT_PROP_PICSET_STD + 5,
     PLAT_PROP_WB_MODE_PH, PLAT_PROP_WB_KELVIN_PH, PLAT_PROP_WB_MODE_LV, PLAT_PROP_WB_KELVIN_LV,
     PLAT_PROP_WBS_GM, PLAT_PROP_WBS_BA,
+#ifdef T3I_PROBE
+#define PROBE_ID(name, id) id,
+    PROBE_IDS(PROBE_ID)
+#endif
 };
 #define N_WATCH (sizeof watch_ids / sizeof watch_ids[0])
 static struct {
@@ -96,6 +107,20 @@ int plat_prop_read(unsigned id, void *buf, unsigned max)
         return -1;
     }
     return -1;
+}
+
+/* How many times Canon has delivered the property (0 if not watched or never delivered). */
+unsigned plat_prop_seq(unsigned id)
+{
+    for (unsigned i = 0; i < N_WATCH; i++)
+        if (watch_ids[i] == id)
+            return watch[i].seq >> 1;
+    return 0;
+}
+
+int plat_halfshutter(void)
+{
+    return HALFSHUTTER_PRESSED != 0;
 }
 
 int plat_prop_get(unsigned id, int *value)
