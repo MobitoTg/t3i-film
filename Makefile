@@ -78,7 +78,7 @@ VENDOR_CFLAGS := -Wno-error=unused-but-set-variable
 
 # --- payload ("magiclantern" in ML terms): relocated to RESTARTSTART, runs inside DryOS ---
 # entry.o must be first so copy_and_restart is the first code.
-PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o plat_gui.o plat_palette.o plat_prop.o plat_file.o propguard.o main.o ui.o palette.o gfx.o font_data.o fmt.o recipe.o cfg.o rcp.o dq.o develop.o jpegc.o grain.o halation.o$(if $(filter y,$(QEMU_SELFTEST)), selftest.o)$(if $(filter y,$(PROBE)), probe.o))
+PAYLOAD_OBJS := $(addprefix $(BUILD)/, entry.o stubs.o $(ML_BOOT_OBJ) cache_hacks.o plat_boot.o plat_gui.o plat_palette.o plat_prop.o plat_file.o propguard.o main.o ui.o palette.o gfx.o font_data.o fmt.o recipe.o cfg.o rcp.o dq.o dark_gate.o dark.o develop.o jpegc.o grain.o halation.o$(if $(filter y,$(QEMU_SELFTEST)), selftest.o)$(if $(filter y,$(PROBE)), probe.o))
 # --- loader (autoexec.bin at AUTOEXEC_BASE): checks fw signature, copies payload ---
 # footer.o must be last so xor_chk finds the footer at the end.
 LOADER_OBJS  := $(addprefix $(BUILD)/, reboot.o disp_direct.o font_direct.o cache.o)

@@ -33,7 +33,7 @@ enum {
 enum { TF_GATE_RUN = 0, TF_GATE_PAUSE = 1, TF_GATE_ABORT = 2 };
 
 /* What develop's read callback returns to the codec when the gate said ABORT (the codec stops as for any I/O error). */
-#define TF_DARK_ABORT (-1000)
+#define TF_DEV_RD_ABORT (-1000)
 
 /* Develop one queue entry. gate may be NULL (always RUN). Does not touch the queue file: the caller owns it. */
 int tf_dev_job(const struct dq_job *job, int (*gate)(void));
@@ -42,6 +42,9 @@ int tf_dev_out_exists(const struct dq_job *job);
 /* Boot sweep: delete every T3I_*.PRT in T3IFILM/DEV and in each folder under it (ours by name and place; a .PRT is
  * never a finished file). Logs each. Returns how many were removed. */
 int tf_dev_sweep(void);
+
+/* Pass 2 progress of the running job, 0-100 (MCUs done); 0 before it starts. */
+unsigned tf_dev_percent(void);
 
 int tf_dev_run(void);
 const char *tf_dev_status(void);    /* one line for the menu's status row */

@@ -96,7 +96,7 @@ static int rd_failed, rd_last_want, rd_last_got;
 static int rd_cb(void *c, uint8_t *buf, size_t n)
 {
     if (gate_stop())
-        return TF_DARK_ABORT;
+        return TF_DEV_RD_ABORT;
     unsigned t0 = now_us();
     int k = plat_fread(((rd_t *)c)->h, buf, (unsigned)n);
     io_read_us += now_us() - t0;
@@ -151,7 +151,10 @@ static struct {
     struct dq_look look;
 } plane_of;
 
-typedef struct { hal_t *h; grain_t *g; unsigned n; } combo_t;
+static volatile unsigned prog_pct;       /* pass 2 progress for the menu: MCUs done x 100 / MCUs in all */
+unsigned tf_dev_percent(void) { return prog_pct; }
+
+typedef struct { hal_t *h; grain_t *g; unsigned n, total; } combo_t;
 static void combo_mcu(void *c, const jc_info *in, int mx, int my, int16_t blk[][64])
 {
     combo_t *k = c;
@@ -159,6 +162,8 @@ static void combo_mcu(void *c, const jc_info *in, int mx, int my, int16_t blk[][
     grain_mcu(k->g, in, mx, my, blk);
     if ((++k->n & 63) == 0) {           /* about 8 ms of pass-2 compute on the body */
         now_us();                       /* keep the 20-bit timer's wrap count right */
+        if (k->total)
+            prog_pct = k->n * 100u / k->total;
         gate_stop();                    /* may sleep (PAUSE); an ABORT only sets the flag, the next read or write acts on it */
     }
 }
@@ -328,7 +333,8 @@ static int dev_once(const struct dq_job *job, int replace)
     if (!wr.h) { fail(TF_DEV_WRITE, "Cannot create the new file (card full or locked)", 0); return TF_DEV_WRITE; }
     rd.h = plat_fopen_r(pa.src);
     if (!rd.h) { plat_fclose(wr.h); fail(TF_DEV_READ, "Cannot read the source JPEG", pa.part); return TF_DEV_READ; }
-    combo_t cb = { &hal, &gr, 0 };
+    combo_t cb = { &hal, &gr, 0, (unsigned)wk->info.mcus_x * (unsigned)wk->info.mcus_y };
+    prog_pct = 0;
     jc_stats st;
     unsigned t3 = now_us();
     rd_off = 0; rd_failed = 0;
@@ -380,8 +386,15 @@ static int dev_once(const struct dq_job *job, int replace)
     return TF_DEV_OK;
 }
 
+/* One develop at a time: the worker and the Trash menu's test row both end up here, and the statics above are one job's. */
+static volatile int dev_flag;
+
 static int dev_job_retry(const struct dq_job *job, int (*gate)(void), int replace)
 {
+    if (plat_test_and_set(&dev_flag)) {
+        say("Darkroom is developing: try again later", 0);
+        return TF_DEV_BUSY;
+    }
     gate_fn = gate;
     int r = dev_once(job, replace);
     if (r == TF_DEV_CODEC && retry_ok) {            /* a first run on the body once read bad bytes in pass 2 (cause not found) */
@@ -389,6 +402,7 @@ static int dev_job_retry(const struct dq_job *job, int (*gate)(void), int replac
         r = dev_once(job, replace);                 /* the halation plane is reused: no second pass 1 */
     }
     gate_fn = 0;
+    dev_flag = 0;
     return r;
 }
 

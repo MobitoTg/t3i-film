@@ -12,6 +12,7 @@
 #include "stats.h"
 #include "rcp.h"
 #include "develop.h"
+#include "dark.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -107,6 +108,10 @@ int tf_ui_button(int code)
 #ifdef T3I_PROBE
     tf_probe_button(code);
 #endif
+    /* The darkroom waits 2 s after the last user key. Our own menu's keys do not count (it works while the menu is up),
+     * but the key that opens it and the one that closes it do. */
+    if (is_user_button(code) && (!ui_open || code == PLAT_BTN_TRASH))
+        tf_dark_input();
 
     if (ui_open && !is_user_button(code)) {
         if (code == PLAT_BTN_FULLSHUTTER) {   /* Canon's review is about to show: give the screen back */

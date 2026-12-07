@@ -12,6 +12,7 @@
 #include "ui.h"
 #include "palette.h"
 #include "rcp.h"
+#include "dark.h"
 
 #ifdef T3I_SELFTEST
 void tf_selftest(void);
@@ -76,6 +77,8 @@ int tf_run(int frames)
     tf_rcp_init();
 #ifdef T3I_SELFTEST
     tf_selftest();                      /* emulator proof run (make qemu-build QEMU_SELFTEST=y), never in a camera build */
+#else
+    tf_dark_start();                    /* the darkroom worker (M5); not in the selftest build, whose serial queue run owns the card */
 #endif
 
     /* Poll Canon's GUI state every 100 ms. Draw as soon as the screen is ours again
@@ -125,6 +128,7 @@ static void ui_task(void *arg)
 
 void app_main(void)
 {
-    /* 0x1F: lowest practical priority, below Canon's GUI tasks (architecture §4.2). */
-    plat_task("tf_ui", 0x1F, 0x4000, ui_task, 0);
+    /* Below Canon's GUI tasks (architecture §4.2). tf_ui is 0x1E, one above the darkroom worker (0x1F, tf_dark_start), so the
+     * menu stays responsive while a develop runs; it only sleeps on 100 ms ticks. */
+    plat_task("tf_ui", 0x1E, 0x4000, ui_task, 0);
 }

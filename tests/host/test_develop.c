@@ -35,6 +35,7 @@ static void del(int i) { free(fs[i].d); memset(&fs[i], 0, sizeof fs[i]); }
 void plat_sleep(int ms) { fake_us += (unsigned)ms * 1000; sleeps++; }
 unsigned plat_us(void) { fake_us += 1000; return fake_us & 0xFFFFF; }
 int plat_prop_busy(void) { return busy_rc; }
+int plat_test_and_set(volatile int *f) { int o = *f; *f = 1; return o; }
 int plat_file_exists(const char *p) { if (!strcmp(p, "B:/T3IFILM/SAFE")) return safe; return find(p) >= 0; }
 int plat_log_append(const char *p, const char *l) { (void)p; if (nlog < 40) snprintf(logbuf[nlog], 200, "%s", l); nlog++; return 0; }
 static void *allocs[16]; static int nallocs;      /* plat_alloc never frees; the test does at the end */

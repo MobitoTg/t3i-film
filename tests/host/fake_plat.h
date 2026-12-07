@@ -100,3 +100,7 @@ const char *tf_rcp_status(void) { return ""; }
 static int dev_runs;
 int tf_dev_run(void) { dev_runs++; return 0; }
 const char *tf_dev_status(void) { return ""; }
+
+static int dark_inputs, dark_starts;
+void tf_dark_input(void) { dark_inputs++; }
+void tf_dark_start(void) { dark_starts++; }
