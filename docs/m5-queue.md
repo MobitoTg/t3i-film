@@ -78,7 +78,7 @@ Snapshot fields:
 | `lv` (live view on) | PAUSE (ABORT after 30 s). Nothing starts in LV, even when forced. See open question Q4. |
 | `job != 0` (capture or Canon writing) | PAUSE |
 | `half` | PAUSE |
-| `gui_state` 3 or 12 (quick review), `gui_mode` 0x1F (Q) or a settings dialog | PAUSE. Review can only delete the photo just shot, and that photo is never the one being developed (it is not queued until 2 s after the capture settles). |
+| `gui_state` 3 or 12 (quick review), `gui_mode` 0x10 (quick review, seen on the body with gui_state 3), `gui_mode` 0x1F (Q) or a settings dialog | PAUSE. Review can only delete the photo just shot, and that photo is never the one being developed (it is not queued until 2 s after the capture settles). |
 | `ms_since_input < 2000` and not `forced` | PAUSE. While our own menu is open, our menu keys do not count as input. |
 | `paused_ms > 30000` | ABORT (do not hold open files for long) |
 | otherwise | RUN |
@@ -204,6 +204,8 @@ A power cut at any step leaves either the source plus a `.PRT`, or the source pl
 **Plane reuse (cut-able):** keep `plane_owner = (folder, number, look)` in RAM. A restart of the same photo in the same session skips pass 1 (about 6 s). It is safe because the plane is a pure function of the source and the look, and the source cannot change underneath (Canon never rewrites a JPEG).
 
 ## 7. Point 5: low-card and low-battery guards
+
+**Section 15 (body results) overrides the property IDs, units and thresholds below where they differ.**
 
 These are checked **between photos**, never mid-photo. The one exception is a card-full write error, which already aborts cleanly in M4 (`.PRT` deleted, original untouched).
 
@@ -398,3 +400,47 @@ Forge total: XS + M + M + L + S + S + S, about 2.5-3 sessions, which is M.
   - that LV and quick review are reported as described by ML's values (S0 log)
   - Canon's behaviour at IMG_9999 (soak)
   - that running at 0x1F with 4 % sleeps starves nothing (soak)
+
+## 15. S0 body results (2026-12-06, sacrificial body, probe 3f51115-probe, files t440 `~/t3i-roms/m5-s0-body-1/`)
+
+Run: boot, MENU, 4 shots (IMG_9845-9848, JPEG), half-presses, MENU, PLAY, power-off. Battery full, Auto power off 4 min. Live view and movie mode were not exercised.
+
+### 15.1 Guard signals (S3 uses exactly these)
+
+| Guard | Property / source | Measured | Rule for S3 |
+|---|---|---|---|
+| Free space | `0x0201000a` FREE_SPACE_B, len 4 | 880532 at boot; unit = free **clusters** | free KB = w0 x (cluster/1024) (u32-safe; bytes overflow 32 bits: 880532 x 32768 = 28.9 GB). Floor 512 MB = 16384 clusters at 32 KB. |
+| Cluster size | `0x02010007` CLUSTER_SIZE_B | 32768 (bytes) | Needs both deliveries; if either is missing: guard closed (as section 7). |
+| Free space refresh | same | Delivered twice per shot: at the press (880283, an estimate lower than the final) and when job state returns to 0 (880330 = final). About 6.5 MB per JPEG at this setting. | Canon's own writes are accounted. Whether **our** writes show up is **unknown** (the probe's 4 KB file was removed again; one cluster is too small to see). Keep the rule: subtract our bytes written (rounded up to 32 KB clusters) since the last delivery, and take a delivery as the new base. |
+| Battery | `0x80030004` BATTERY_POWER, len 4 | 2 at full | Only one point on the scale. Provisional: run while w0 >= 2, pause at w0 <= 1; log every change (with time) so the soak maps the scale. Unknown scale is acceptable: a wrong pause only costs runtime. |
+| Battery, not usable | `0x8003001d` BATTERY_REPORT (96 B), `0x80030020` ERR_BATTERY, `0x80030013` BATTERY_CHECK | REPORT and ERR_BATTERY were byte-identical to QEMU's defaults (stale/static), CHECK stayed 0 | Do not use. Drop them from S3's watch list (keep BATTERY_POWER). |
+| Auto power-off | `0x80000024` AUTO_POWEROFF_TIME | 240 = **seconds** (4 min). `0x80030024` ICU_AUTO_POWEROFF 1 (permit). | Nothing to do in M5 (Q2). Log the value once at boot. |
+| Capture / card job | `0x80030012` JOB_STATE | 0 idle. Per shot: **0x0B** at the shutter press, **0x0A** about 0.3 s later, **0** about 0.6 s after the press, together with GUI_STATE 3. Several deliveries can land between 100 ms polls: use the seq. | Busy while != 0. Trigger = seq change; scan after 2 s at 0. As in section 4. |
+| Power prohibit | `0x80030007` EMPOWER_OFF | 1 from press until the write ends, then 0 | Optional second busy signal; not needed. |
+| Review | GUI_STATE 3 and CURRENT_GUI_MODE **0x10 (16)** for about 2.8 s after each shot | seen on every shot | PAUSE (section 3 table amended). **Without 0x10 in the table, the "unknown gui_mode: ABORT" rule would abort the develop after every shot.** |
+| PLAY / MENU | PLAY: gui_mode 1, GUI_STATE 1. MENU: gui_mode 2, GUI_STATE 1. | confirmed | ABORT (unchanged). |
+| Idle | GUI_STATE 0 and gui_mode 0 | confirmed | RUN conditions unchanged. GUI_STATE 1 is delivered first at boot until the first user action. |
+| Half shutter | `plat_halfshutter()` (RAM 0x1bdc) | 1 exactly with button 0x48, 0 with 0x49, every time (also from MENU and PLAY) | Use the flag. |
+| Display on/off | `plat_display_on()` | drops to 0 at each half-press and in MENU | Do **not** use in the gate. |
+| Live view, movie | `0x80050022` LV_ACTION, `0x80030033` MVR_REC_START, `0x80000000` SHOOTING_MODE | only the boot delivery (LV 1, REC 0, mode 2); SHOOTING_TYPE `0x80040004` never delivered | Unchanged from section 3, but **LV and movie remain unverified**. Drop SHOOTING_TYPE. |
+
+Input stamp: system events with codes below 0x48 (0x11, 0x0f, 0x34, 0x4e, 0x52...) arrive in bursts at every state change without a user key. They only extend the 2 s quiet window a little after a shot, which is harmless. Real keys seen: 0x06 MENU, 0x0b PLAY, 0x48-0x4b shutter.
+
+### 15.2 Timings and what they change
+
+| Operation | Boot (t = 3 s, cold) | After a shot (warm) |
+|---|---|---|
+| List DCIM subfolders | 39 ms | 0.5 ms |
+| List newest folder (193-196 files) | 82 ms (0.42 ms per file) | 2.3-2.4 ms |
+| 4 KB `plat_file_write_atomic` | avg 123 ms, max 491 ms | avg 30-72 ms, max 208-217 ms |
+
+- **No change needed to the boot delay:** the 5 s wait before the boot scan already covers the cold start. Cold listing scales with folder size (a full 9999-file folder would be about 4 s cold, about 0.1 s warm): the scan callback must stop early when the gate says busy (return nonzero), and the scan stays off the idle-worker path.
+- **Queue rewrite is the slow card call, not the develop I/O.** One rewrite is 30-70 ms typical with outliers up to 0.2-0.5 s, against the 12-15 ms in-flight call assumed in section 3. Changes: (1) the 50 ms / 100 ms gate-latency target applies to develop I/O only; for a rewrite the target is "at most one rewrite in flight, under 0.5 s", and the S3 yield check reports rewrite durations separately; (2) rewrites run only after a RUN decision and never right after a PAUSE; (3) the three rewrites per photo stay (3 x 70 ms against 26 s is under 1 %), but if the yield check shows a burst slowed by one, merge "attempt+1" into the scan rewrite for the first entry. Not needed now.
+- Timing numbers here are from the 4 shots only; the long-run spread comes from the soak.
+
+### 15.3 Still unknown (needs a body run)
+
+1. Battery scale below full (drain or a half-charged pack) and which value Canon shows as "low".
+2. Whether free space is refreshed after **our** writes (develop one photo, watch FREE_SPACE_B; the S3 build will log every delivery, so the yield-check visit answers it).
+3. Live view and movie mode signals (LV_ACTION changes, MVR_REC_START): add an LV step to the S3 body visit.
+4. Whether the 0.2-0.5 s rewrite outliers delay Canon's capture (the S3 burst test).
