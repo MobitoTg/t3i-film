@@ -128,7 +128,8 @@ struct newest { char name[16]; };
 static int newest_cb(const char *name, void *arg)
 {
     struct newest *n = arg;
-    if (strlen(name) < sizeof n->name && strcmp(name, n->name) > 0)
+    int num = name[0] >= '0' && name[0] <= '9' && name[1] >= '0' && name[1] <= '9' && name[2] >= '0' && name[2] <= '9';
+    if (num && strlen(name) < sizeof n->name && strcmp(name, n->name) > 0)
         strcpy(n->name, name);      /* Canon folder names (100CANON) sort by number */
     return 0;
 }
