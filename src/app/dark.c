@@ -134,6 +134,8 @@ static void publish(unsigned code, const char *why, const char *name)
     struct tf_dark_status n;
     memset(&n, 0, sizeof n);
     n.code = code;
+    n.mode = q ? q->mode : 0;
+    n.forced = force_flag;
     n.waiting = q ? q->n : 0;
     n.index = run_done + 1;
     n.batch = run_done + n.waiting;
@@ -162,6 +164,8 @@ void tf_dark_status_get(struct tf_dark_status *out)
 }
 
 void tf_dark_input(void) { in_seq++; }
+static volatile int mode_req;
+void tf_dark_mode_toggle(void) { mode_req = 1; }
 void tf_dark_force(int on) { force_flag = on != 0; }
 int tf_dark_forced(void) { return force_flag; }
 
@@ -666,8 +670,15 @@ int tf_dark_step(void)
             did = 1;
         return did;
     }
+    if (mode_req) {                     /* the menu's Auto/Manual row */
+        mode_req = 0;
+        dq_set_mode(q, q->mode == 'M' ? 'A' : 'M');
+        mark_dirty("mode");
+    }
     unsigned code = TF_DS_IDLE;
-    if (now < boot_until)
+    if (s.gui_state == 1 && in_seq == 0)
+        code = TF_DS_FIRST;             /* Canon reports gui_state 1 until the first user action (section 15.1) */
+    else if (now < boot_until)
         code = TF_DS_START;
     else if (q->n) {
         code = (q->mode == 'A' || force_flag) ? TF_DS_WAITING : TF_DS_MANUAL;

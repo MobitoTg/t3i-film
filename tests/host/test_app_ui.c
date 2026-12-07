@@ -234,7 +234,7 @@ static void arrows_are_consumed_only_while_open_and_move_the_row(void)
     CHECK_EQ(button_cb(PLAT_BTN_DOWN_R), 1);
     CHECK_EQ(sel, 1);
     button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN);
-    CHECK_EQ(sel, 3);                          /* clamped at the bottom: the extra row after the 3 list rows is the develop hook */
+    CHECK_EQ(sel, 4);                          /* clamped at the bottom: 3 recipe rows plus the two darkroom rows */
     int b = blits;
     tick();
     CHECK(blits > b);                          /* the highlight was redrawn */
@@ -249,19 +249,38 @@ static void arrows_are_consumed_only_while_open_and_move_the_row(void)
     CHECK_EQ(sel, 0);
 }
 
-static void set_on_the_last_row_runs_the_develop_hook_and_others_do_not(void)
+static void the_darkroom_rows_follow_the_recipes_and_do_not_block(void)
 {
     reset();
+    fake_dark = (struct tf_dark_status){ TF_DS_WAITING, 'A', 0, 3, 1, 3, 0, "", "Canon busy" };
+    dark_forces = dark_toggles = 0; dark_last_force = -1;
     button_cb(TRASH); tick();
-    int runs = dev_runs, picks = rcp_picks;
+    int picks = rcp_picks;
     button_cb(PLAT_BTN_SET); tick();                       /* row 0: a recipe pick */
     CHECK_EQ(rcp_picks, picks + 1);
-    CHECK_EQ(dev_runs, runs);
+    CHECK_EQ(dark_forces + dark_toggles, 0);
     for (int i = 0; i < 3; i++) button_cb(PLAT_BTN_DOWN);
-    CHECK_EQ(sel, 3);
+    CHECK_EQ(sel, 3);                                      /* "Develop now (3 waiting)" */
     button_cb(PLAT_BTN_SET); tick();
-    CHECK_EQ(dev_runs, runs + 1);                          /* develop row */
+    CHECK_EQ(dark_forces, 1); CHECK_EQ(dark_last_force, 1);
     CHECK_EQ(rcp_picks, picks + 1);
+    button_cb(PLAT_BTN_SET); tick();                       /* now "Stop developing" */
+    CHECK_EQ(dark_forces, 2); CHECK_EQ(dark_last_force, 0);
+    button_cb(PLAT_BTN_DOWN);
+    CHECK_EQ(sel, 4);                                      /* "Darkroom: Auto/Manual" is the last row */
+    button_cb(PLAT_BTN_SET); tick();
+    CHECK_EQ(dark_toggles, 1);
+    button_cb(PLAT_BTN_DOWN);
+    CHECK_EQ(sel, 4);
+    /* nothing waiting: "Develop now" does nothing */
+    reset();
+    fake_dark = (struct tf_dark_status){ TF_DS_IDLE, 'A', 0, 0, 1, 0, 0, "", "" };
+    dark_forces = 0;
+    button_cb(TRASH); tick();
+    for (int i = 0; i < 3; i++) button_cb(PLAT_BTN_DOWN);
+    button_cb(PLAT_BTN_SET); tick();
+    CHECK_EQ(dark_forces, 0);
+    fake_dark.forced = 0;
 }
 
 static void arrows_pass_when_canon_owns_the_screen(void)
@@ -368,7 +387,7 @@ int main(void)
     RUN(no_memory_means_no_hook);
     RUN(panel_redraws_every_500ms_while_open);
     RUN(arrows_are_consumed_only_while_open_and_move_the_row);
-    RUN(set_on_the_last_row_runs_the_develop_hook_and_others_do_not);
+    RUN(the_darkroom_rows_follow_the_recipes_and_do_not_block);
     RUN(arrows_pass_when_canon_owns_the_screen);
     RUN(suppress_pairs_with_restore_on_every_close_path);
     RUN(no_suppression_without_opening);

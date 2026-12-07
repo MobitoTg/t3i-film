@@ -7,6 +7,7 @@
 #include "../src/plat/vram_map.h"
 #include "../src/app/main.c"
 #include "../src/app/ui.c"
+#include "../src/app/dark_text.c"
 #include "../src/app/fmt.c"
 #include "../src/app/gfx.c"
 #include "../src/app/font_data.c"
@@ -38,6 +39,11 @@ int tf_rcp_count(void) { return 4; }
 void tf_rcp_label(int i, char *out, unsigned max) { snprintf(out, max, "%s", labels[i]); }
 void tf_rcp_pick(int i) { (void)i; }
 const char *tf_rcp_status(void) { return "Applied: Test warm negative"; }
+static struct tf_dark_status dstat = { TF_DS_WAITING, 'A', 0, 3, 1, 3, 0, "", "Canon busy" };
+void tf_dark_input(void) {}
+void tf_dark_status_get(struct tf_dark_status *o) { *o = dstat; }
+void tf_dark_force(int on) { (void)on; }
+void tf_dark_mode_toggle(void) {}
 void plat_canon_bmp_suppress(int on) { (void)on; }
 int plat_canon_bmp_suppressed(void) { return 0; }
 void plat_bmp_blit(const unsigned char *s, int x, int y, int w, int h, int z)

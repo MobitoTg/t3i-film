@@ -17,11 +17,14 @@ enum {
     TF_DS_PAUSED_CARD,          /* free space under the floor, or unknown */
     TF_DS_PAUSED_BATT,          /* battery low */
     TF_DS_MANUAL,               /* photos waiting, mode Manual and no "Develop now" */
-    TF_DS_OFF_MEM               /* Canon's heap refused the working memory: off until the next boot */
+    TF_DS_OFF_MEM,              /* Canon's heap refused the working memory: off until the next boot */
+    TF_DS_FIRST                 /* no user key since power-on and Canon still reports gui_state 1: the worker waits for one */
 };
 
 struct tf_dark_status {
     unsigned code;              /* TF_DS_ */
+    char mode;                  /* 'A' auto, 'M' manual (QUEUE.DAT MODE); 0 before the queue is loaded */
+    int forced;                 /* "Develop now" is on */
     unsigned waiting;           /* photos in the queue (the one being developed included) */
     unsigned index, batch;      /* "2 of 5": this run's position and size */
     unsigned percent;           /* pass 2 progress of the current photo */
@@ -41,6 +44,9 @@ int tf_dark_forced(void);
 
 /* Copy of the worker's latest published state (a seqlock read: always a consistent snapshot). */
 void tf_dark_status_get(struct tf_dark_status *out);
+
+/* The menu's Auto/Manual row: ask the worker to flip the mode (it owns the queue; it rewrites QUEUE.DAT). */
+void tf_dark_mode_toggle(void);
 
 /* The worker's two halves, public so tests/host can drive them with a fake card and a fake clock. tf_dark_boot: recover and
  * load the queue, sweep stale .PRT files (0, or -1 when the working memory was refused). tf_dark_step: one pass of the loop;

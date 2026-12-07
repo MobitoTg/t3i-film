@@ -978,6 +978,34 @@ static void the_status_snapshot_follows_the_work(void)
     CHECK_EQ(s.code, TF_DS_IDLE); CHECK_EQ(s.waiting, 0);
 }
 
+static void first_button_and_mode_row_show_in_the_status(void)
+{
+    world();
+    add_photo(1); put_initial_queue();
+    setp(PLAT_PROP_GUI_STATE, 1);                              /* Canon's idle-until-first-button state */
+    tf_dark_boot();
+    struct tf_dark_status s;
+    for (int i = 0; i < 40; i++) { tf_dark_step(); plat_sleep(250); }
+    tf_dark_status_get(&s);
+    CHECK_EQ(s.code, TF_DS_FIRST);
+    CHECK_EQ(files_named("B:/T3IFILM/DEV/"), 0);
+    tf_dark_input(); setp(PLAT_PROP_GUI_STATE, 0);             /* the first button */
+    tf_dark_step();
+    tf_dark_status_get(&s);
+    CHECK(s.code != TF_DS_FIRST);
+    CHECK_EQ(s.mode, 'A');
+    tf_dark_mode_toggle();                                     /* the menu's row: the worker rewrites the queue */
+    tf_dark_step();
+    tf_dark_status_get(&s);
+    CHECK_EQ(s.mode, 'M');
+    for (int i = 0; i < 40; i++) { tf_dark_step(); plat_sleep(250); }
+    CHECK_EQ(files_named("B:/T3IFILM/DEV/"), 0);               /* manual: queued, not developed */
+    static struct dq cq; CHECK_EQ(queue_on_card(&cq), 0); CHECK_EQ(cq.mode, 'M');
+    tf_dark_mode_toggle(); tf_dark_step();
+    tf_dark_status_get(&s);
+    CHECK_EQ(s.mode, 'A');
+}
+
 static void the_develop_test_row_and_the_worker_never_run_together(void)
 {
     world();
@@ -1022,6 +1050,7 @@ int main(void)
     RUN(log_lines_wait_in_the_ring_until_canon_is_idle);
     RUN(no_memory_means_the_darkroom_is_off_and_says_so);
     RUN(the_status_snapshot_follows_the_work);
+    RUN(first_button_and_mode_row_show_in_the_status);
     RUN(the_develop_test_row_and_the_worker_never_run_together);
     for (int i = 0; i < nallocs; i++) free(allocs[i]);
     for (int i = 0; i < NF; i++) if (fs[i].used) del(i);

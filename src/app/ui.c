@@ -13,6 +13,7 @@
 #include "rcp.h"
 #include "develop.h"
 #include "dark.h"
+#include "dark_text.h"
 
 #ifndef VERSION
 #define VERSION "dev"
@@ -50,7 +51,8 @@ static volatile int pick_req;      /* row + 1 the user pressed SET on; the tf_ui
 static int top, drawn_top;         /* first visible row */
 static volatile int restore_ok;    /* closing under Canon's own steam must not paint old pixels back */
 static int panel_drawn, since, drawn_sel, suppressed;
-static int last_dev;               /* the status row shows the develop hook's line, not the recipe's */
+static int show_rcp;               /* the status row shows the recipe layer's line (after a recipe pick) instead of the darkroom's */
+static int overlay_seen;           /* photos were waiting: the overlay may say "all developed" */
 
 /* Measured redraw cost, microseconds (see log_perf). The tf_ui task runs at the lowest priority, so
  * a sample that Canon's tasks interrupted shows up as a large max. */
@@ -152,7 +154,7 @@ int tf_ui_button(int code)
         return 0;                       /* Canon owns the screen; the tick closes us */
     if (code == PLAT_BTN_UP || code == PLAT_BTN_DOWN) {
         int d = code == PLAT_BTN_UP ? -1 : 1, n = sel + d;
-        if (n >= 0 && n <= tf_rcp_count())      /* the last row is the develop hook */
+        if (n >= 0 && n <= tf_rcp_count() + 1)  /* after the recipes: "Develop now" and "Darkroom: Auto/Manual" */
             sel = n;
         push(EV_ARROW, sel, d, 0);
     } else if (code == PLAT_BTN_SET) {
@@ -202,18 +204,30 @@ void tf_ui_overlay(const char *text)
         return;
     unsigned t0 = plat_us();
     fb_text(24, 24, &tf_font_body, &ramp_white, text);
+    struct tf_dark_status ds;
+    char line[48];
+    tf_dark_status_get(&ds);
+    if (tf_dark_overlay_line(&ds, &overlay_seen, line, sizeof line)) {     /* a black plate, so a shorter text leaves nothing behind */
+        fb_rect(24, 54, 260, 22, PLAT_COLOR_BLACK);
+        fb_text(24, 56, &tf_font_small, &ramp_white, line);
+    }
     fb_flush();
     tf_stat_add(&st_overlay, tf_us_elapsed(t0, plat_us()));
 }
 
 static void draw_row(int i)
 {
-    if (i < top || i >= top + ROW_VISIBLE || i > tf_rcp_count())
+    if (i < top || i >= top + ROW_VISIBLE || i > tf_rcp_count() + 1)
         return;
     int y = ROW_Y0 + (i - top) * ROW_STEP, on = i == sel;
     char label[48];
+    struct tf_dark_status ds;
+    if (i >= tf_rcp_count())
+        tf_dark_status_get(&ds);
     if (i == tf_rcp_count())
-        tf_put_str(tf_put_str(label, "  "), "Develop newest JPEG (test)");
+        tf_dark_row_develop(&ds, label, sizeof label);
+    else if (i == tf_rcp_count() + 1)
+        tf_dark_row_mode(&ds, label, sizeof label);
     else
         tf_rcp_label(i, label, sizeof label);
     fb_rect(ROW_X, y, ROW_W, ROW_H, on ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK);
@@ -223,6 +237,13 @@ static void draw_row(int i)
 
 static void draw_status(const char *text)
 {
+    char line[96];
+    if (!text) {                        /* the darkroom's line */
+        struct tf_dark_status ds;
+        tf_dark_status_get(&ds);
+        tf_dark_status_line(&ds, line, sizeof line);
+        text = line;
+    }
     fb_rect(ROW_X, STATUS_Y, ROW_W, 24, PLAT_COLOR_BLACK);
     fb_text(ROW_X, STATUS_Y, &tf_font_small, &ramp_on_black, text);
 }
@@ -247,7 +268,7 @@ static void draw_screen_fb(void)
         draw_row(i);
     drawn_sel = sel;
     drawn_top = top;
-    draw_status(last_dev ? tf_dev_status() : tf_rcp_status());
+    draw_status(show_rcp ? tf_rcp_status() : 0);
     fb_text(ROW_X, HINT_Y, &tf_font_small, &ramp_on_black, "Up/Down: move   SET: apply   TRASH: close");
 }
 
@@ -409,6 +430,7 @@ void tf_ui_tick(int gs, int gm, int on)
 
     if (ui_open) {
         if (!panel_drawn) {
+            show_rcp = 0;
             tf_rcp_refresh();
             top = 0;
             unsigned ts = plat_us();
@@ -429,10 +451,18 @@ void tf_ui_tick(int gs, int gm, int on)
             draw_status("Working...");
             fb_flush();
             if (row == tf_rcp_count()) {
-                last_dev = 1;
-                tf_dev_run();               /* blocks for the whole develop (tens of seconds on the body) */
+                struct tf_dark_status ds;
+                tf_dark_status_get(&ds);
+                show_rcp = 0;
+                if (ds.forced)
+                    tf_dark_force(0);
+                else if (ds.waiting > 0)
+                    tf_dark_force(1);       /* the worker does the work; this task never blocks on it */
+            } else if (row == tf_rcp_count() + 1) {
+                show_rcp = 0;
+                tf_dark_mode_toggle();
             } else {
-                last_dev = 0;
+                show_rcp = 1;
                 tf_rcp_pick(row);           /* blocks for the read-backs: up to a few seconds */
             }
             draw_screen();
@@ -450,6 +480,9 @@ void tf_ui_tick(int gs, int gm, int on)
             fb_flush();
             tf_stat_add(&st_move, tf_us_elapsed(tm, plat_us()));
         } else if (++since >= REFRESH_TICKS) {
+            for (int r = tf_rcp_count(); r <= tf_rcp_count() + 1; r++)
+                draw_row(r);                /* the darkroom's rows and status line follow the worker */
+            draw_status(show_rcp ? tf_rcp_status() : 0);
             dirty(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
             unsigned tf0 = plat_us();
             fb_flush();
