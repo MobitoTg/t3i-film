@@ -5,14 +5,17 @@
  *     <magic line>\n
  *     ...body lines...
  *     END <8 hex digits: sum of every byte above>\n
- * A half-written or damaged file fails the sum and is never trusted. Pure C, header-only (static inline), so
+ * A half-written or damaged file fails the sum and is never trusted. Pure C, header-only (static), so
  * the host tests include it with the code that uses it.
  */
 #include <string.h>
 
+/* Plain static, not inline: the camera build is -Werror=inline and rejects what the compiler declines to inline. */
+#define TF_FR static __attribute__((unused))
+
 static const char tf_fr_hexd[] = "0123456789abcdef";
 
-static inline unsigned tf_fr_sum(const char *b, unsigned n)
+TF_FR unsigned tf_fr_sum(const char *b, unsigned n)
 {
     unsigned s = 0;
     for (unsigned i = 0; i < n; i++)
@@ -26,7 +29,7 @@ struct tf_fr_out {
     int bad;
 };
 
-static inline void tf_fr_put(struct tf_fr_out *o, const char *s, unsigned n)
+TF_FR void tf_fr_put(struct tf_fr_out *o, const char *s, unsigned n)
 {
     if (o->n + n > o->max) {
         o->bad = 1;
@@ -36,12 +39,12 @@ static inline void tf_fr_put(struct tf_fr_out *o, const char *s, unsigned n)
     o->n += n;
 }
 
-static inline void tf_fr_put_s(struct tf_fr_out *o, const char *s)
+TF_FR void tf_fr_put_s(struct tf_fr_out *o, const char *s)
 {
     tf_fr_put(o, s, (unsigned)strlen(s));
 }
 
-static inline void tf_fr_put_hex(struct tf_fr_out *o, unsigned v, int digits)
+TF_FR void tf_fr_put_hex(struct tf_fr_out *o, unsigned v, int digits)
 {
     char t[8];
     for (int i = 0; i < digits; i++)
@@ -49,7 +52,7 @@ static inline void tf_fr_put_hex(struct tf_fr_out *o, unsigned v, int digits)
     tf_fr_put(o, t, (unsigned)digits);
 }
 
-static inline void tf_fr_put_uint(struct tf_fr_out *o, unsigned v)
+TF_FR void tf_fr_put_uint(struct tf_fr_out *o, unsigned v)
 {
     char t[10];
     int n = 0;
@@ -60,7 +63,7 @@ static inline void tf_fr_put_uint(struct tf_fr_out *o, unsigned v)
     tf_fr_put(o, t, (unsigned)n);
 }
 
-static inline int tf_fr_finish(struct tf_fr_out *o)
+TF_FR int tf_fr_finish(struct tf_fr_out *o)
 {
     unsigned s = tf_fr_sum(o->p, o->n);
     tf_fr_put_s(o, "END ");
@@ -70,7 +73,7 @@ static inline int tf_fr_finish(struct tf_fr_out *o)
 }
 
 /* Lines of a frame: first line, body lines, END line. Returns the body start/end offsets, or 0 if not a frame. */
-static inline int tf_fr_parse(const char *b, unsigned len, const char *magic, unsigned *body0, unsigned *body1)
+TF_FR int tf_fr_parse(const char *b, unsigned len, const char *magic, unsigned *body0, unsigned *body1)
 {
     unsigned ml = (unsigned)strlen(magic);
     if (len < ml + 1 + 13 || memcmp(b, magic, ml) != 0 || b[ml] != '\n' || b[len - 1] != '\n')
@@ -94,7 +97,7 @@ static inline int tf_fr_parse(const char *b, unsigned len, const char *magic, un
     return 1;
 }
 
-static inline int tf_fr_hexval(char c)
+TF_FR int tf_fr_hexval(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
