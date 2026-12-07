@@ -11,6 +11,7 @@
 #include "plat.h"
 #include "rcp.h"
 #include "develop.h"
+#include "dq.h"
 
 #define MAXV 0x20
 
@@ -106,6 +107,118 @@ static void refusals(void)
     say(r == PLAT_PS_LEN ? "ok: 2-byte kelvin write refused (length)" : "FAIL: 2-byte write not refused", 0);
 }
 
+/* --- M5 S2: the queue model and the queue-driven develop, run serially on the card image. One scan of DCIM into an
+ * in-memory queue (the worker task arrives in S3), then every entry through tf_dev_job with a scripted gate: one pause now
+ * and then, and one ABORT in the middle of pass 2 of the first photo, which must leave nothing and develop fine later (the
+ * halation plane is reused). QUEUE.DAT is written and read back through the real atomic helper. --- */
+static int st_calls, st_abort_done, st_toggle;
+static int st_gate(void)
+{
+    st_calls++;
+    if (!st_abort_done && st_calls == 120) {
+        st_abort_done = 1;
+        return TF_GATE_ABORT;
+    }
+    if (st_calls % 9 == 0 && !st_toggle) {
+        st_toggle = 1;
+        return TF_GATE_PAUSE;
+    }
+    st_toggle = 0;
+    return TF_GATE_RUN;
+}
+
+static char st_folders[8][9];
+static int st_nf;
+static int st_dir_cb(const char *name, void *arg)
+{
+    (void)arg;
+    if (dq_folder_num(name) != 0 && st_nf < 8)
+        strcpy(st_folders[st_nf++], name);
+    return 0;
+}
+
+struct st_ctx { struct dq_scan *sc; const char *folder; };
+static int st_file_cb(const char *name, void *arg)
+{
+    struct st_ctx *c = arg;
+    dq_scan_offer(c->sc, c->folder, name, 1);       /* size: the real worker takes it from the card */
+    return 0;
+}
+
+static void darkroom(void)
+{
+    char b[16];
+    struct dq *q = plat_alloc(sizeof *q);
+    struct dq_scan *sc = plat_alloc(sizeof *sc);
+    char *buf = plat_alloc(DQ_FILE_MAX);
+    if (!q || !sc || !buf) {
+        say("darkroom: no memory", 0);
+        return;
+    }
+    tf_put_int(b, tf_dev_sweep());
+    say("darkroom: boot sweep removed .PRT files: ", b);
+    dq_init(q);
+    dq_first_enable(q, "100CANON", 0);
+    dq_scan_begin(sc, q);
+    st_nf = 0;
+    plat_subdir_list("B:/DCIM", st_dir_cb, 0);
+    for (int i = 0; i < st_nf; i++) {
+        if (!dq_scan_folder_wanted(sc, st_folders[i]))
+            continue;
+        char dir[24], *p = tf_put_str(dir, "B:/DCIM/");
+        tf_put_str(p, st_folders[i]);
+        struct st_ctx c = { sc, st_folders[i] };
+        plat_dir_list(dir, st_file_cb, &c);
+    }
+    struct dq_look lk = DQ_LOOK_M4;
+    unsigned added = dq_scan_commit(q, sc, &lk);
+    tf_put_int(b, (int)added);
+    say("darkroom: scan queued photos: ", b);
+    int ok = 0, aborts = 0, other = 0;
+    for (int guard = 0; guard < 60; guard++) {
+        const struct dq_job *j = dq_next(q);
+        if (!j)
+            break;
+        if (tf_dev_out_exists(j)) {
+            dq_done(q);
+            continue;
+        }
+        dq_start(q);
+        int r = tf_dev_job(j, st_gate);
+        if (r == TF_DEV_OK || r == TF_DEV_EXISTS) {
+            dq_done(q);
+            ok++;
+        } else if (r == TF_DEV_ABORTED) {
+            dq_unstart(q);                          /* an abort does not count against the photo */
+            aborts++;
+        } else {
+            tf_put_int(b, r);
+            say("darkroom: job failed rc=", b);
+            dq_fail(q, r == TF_DEV_GONE ? DQ_R_GONE : r == TF_DEV_NOT_BASELINE ? DQ_R_NOTBASE : r == TF_DEV_CODEC ? DQ_R_DAMAGED : DQ_R_FAILED);
+            other++;
+        }
+    }
+    tf_put_int(b, ok);
+    say("darkroom: developed: ", b);
+    tf_put_int(b, aborts);
+    say("darkroom: aborted by the gate and retried: ", b);
+    tf_put_int(b, other);
+    say("darkroom: other failures: ", b);
+    tf_put_int(b, (int)q->n);
+    say("darkroom: still pending: ", b);
+    int n = dq_encode(q, buf, DQ_FILE_MAX);
+    int w = n > 0 ? plat_file_write_atomic(TF_APP_DIR "/QUEUE.DAT", buf, (unsigned)n) : -1;
+    tf_put_int(b, w);
+    say("darkroom: QUEUE.DAT atomic write rc (0 = ok): ", b);
+    int m = plat_file_read(TF_APP_DIR "/QUEUE.DAT", buf, DQ_FILE_MAX);
+    struct dq *q2 = plat_alloc(sizeof *q2);
+    int lr = q2 && m > 0 ? dq_load(q2, buf, (unsigned)m) : -1;
+    tf_put_int(b, lr);
+    say("darkroom: QUEUE.DAT read back and parsed rc (0 = ok): ", b);
+    say(lr == 0 && q2->done == q->done && q2->n == q->n && !strcmp(q2->mark_folder, q->mark_folder) && q2->mark_num == q->mark_num
+            ? "RESULT queue file round trip: YES" : "RESULT queue file round trip: NO", 0);
+}
+
 void tf_selftest(void)
 {
     say("start", 0);
@@ -138,6 +251,7 @@ void tf_selftest(void)
     say(equal_to_before() ? "RESULT restored settings equal the original, byte for byte: YES"
                           : "RESULT restored settings equal the original, byte for byte: NO", 0);
     say(plat_file_exists(TF_APP_DIR "/ORIG.CFG") ? "ORIG.CFG still present after restore" : "ORIG.CFG removed after restore", 0);
+    darkroom();
     /* M4 slice 3: the develop hook on whatever IMG_nnnn.JPG the card image carries (make sd-image DCIM_JPEG=...) */
     say("develop hook: start", 0);
     int dr = tf_dev_run();
