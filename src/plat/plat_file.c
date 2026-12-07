@@ -119,7 +119,7 @@ void plat_io_boost(void)
                 ;
 }
 
-static void *fopen_slot(void *h)
+static void *fopen_slot(void *h, int reading)
 {
     if (!fio_handle_ok(h))
         return NULL;
@@ -130,7 +130,8 @@ static void *fopen_slot(void *h)
             FIO_CloseFile(h);
             return NULL;
         }
-        fb_init(&slots[i].fb, iobuf[i].p, iobuf[i].size);
+        /* reads go to the card 16 KB at a time, the size that is proven on the body; writes are collected into the big buffer */
+        fb_init(&slots[i].fb, iobuf[i].p, reading && iobuf[i].size > IO_SMALL ? IO_SMALL : iobuf[i].size);
         slots[i].h = h;
         slots[i].used = 1;
         return &slots[i];
@@ -139,8 +140,8 @@ static void *fopen_slot(void *h)
     return NULL;
 }
 
-void *plat_fopen_r(const char *path) { return fopen_slot(_FIO_OpenFile(path, O_RDONLY)); }
-void *plat_fopen_w(const char *path) { return fopen_slot(_FIO_CreateFile(path)); }
+void *plat_fopen_r(const char *path) { return fopen_slot(_FIO_OpenFile(path, O_RDONLY), 1); }
+void *plat_fopen_w(const char *path) { return fopen_slot(_FIO_CreateFile(path), 0); }
 
 /* Fills n bytes unless the file ends first: returns the count (0 at the end), or a negative error if nothing was read. */
 int plat_fread(void *h, void *buf, unsigned n)

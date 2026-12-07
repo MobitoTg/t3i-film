@@ -16,9 +16,10 @@
 /* ---- fake plat: a tiny card ---- */
 #define NF 12
 static struct { char path[64]; uint8_t *d; unsigned n; int used; } fs[NF];
-static struct { int f, pos, w; } hd[8];
+static struct { int f, pos, w, nth; } hd[8];
+static int src_opens;
 static char logbuf[40][200]; static int nlog;
-static int busy_rc, safe, alloc_ok, write_limit, rename_fail, read_fail_at, flush_fail;
+static int busy_rc, safe, alloc_ok, write_limit, rename_fail, read_fail_at, flush_fail, corrupt_once;
 static unsigned fake_us;
 
 static int find(const char *p) { for (int i = 0; i < NF; i++) if (fs[i].used && !strcmp(fs[i].path, p)) return i; return -1; }
@@ -50,14 +51,16 @@ int plat_dir_list(const char *dir, int (*cb)(const char *, void *), void *arg)
         if (fs[k].used && !strncmp(fs[k].path, dir, l) && fs[k].path[l] == '/' && !strchr(fs[k].path + l + 1, '/')) { n++; if (cb(fs[k].path + l + 1, arg)) break; }
     return n;
 }
-void *plat_fopen_r(const char *p) { int i = find(p); if (i < 0) return NULL; for (int h = 0; h < 8; h++) if (!hd[h].f) { hd[h].f = i + 1; hd[h].pos = 0; hd[h].w = 0; return &hd[h]; } return NULL; }
+void *plat_fopen_r(const char *p) { int i = find(p); if (i < 0) return NULL; for (int h = 0; h < 8; h++) if (!hd[h].f) { hd[h].f = i + 1; hd[h].pos = 0; hd[h].w = 0; hd[h].nth = strstr(p, "IMG_0007") ? ++src_opens : 0; return &hd[h]; } return NULL; }
 void *plat_fopen_w(const char *p)
 {
     if (find(p) >= 0) return NULL;                         /* Canon's create does not check; our code must remove first */
     put_file(p, (const uint8_t *)"", 0);
     return plat_fopen_r(p);
 }
-int plat_fread(void *h, void *b, unsigned n) { __typeof__(hd[0]) *x = h; if (read_fail_at >= 0 && (int)x->pos >= read_fail_at) return -1; unsigned a = fs[x->f - 1].n - x->pos; if (a > n) a = n; memcpy(b, fs[x->f - 1].d + x->pos, a); x->pos += a; return (int)a; }
+int plat_fread(void *h, void *b, unsigned n) { __typeof__(hd[0]) *x = h; if (read_fail_at >= 0 && (int)x->pos >= read_fail_at) return -1; unsigned a = fs[x->f - 1].n - x->pos; if (a > n) a = n; memcpy(b, fs[x->f - 1].d + x->pos, a);
+    if (corrupt_once && x->nth == 3 && x->pos + a == fs[x->f - 1].n && a > 8) { ((uint8_t *)b)[a - 4] = 0; ((uint8_t *)b)[a - 3] = 0x12; corrupt_once = 0; }   /* pass 2 reads bad bytes at the end, once */
+    x->pos += a; return (int)a; }
 int plat_fwrite(void *h, const void *b, unsigned n)
 {
     __typeof__(hd[0]) *x = h; int i = x->f - 1;
@@ -91,7 +94,7 @@ static void make_image(void)
 static void reset(void)
 {
     for (int i = 0; i < NF; i++) if (fs[i].used) del(i);
-    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = flush_fail = 0; read_fail_at = -1; read_fail_at = -1; alloc_ok = 1; write_limit = -1;
+    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = flush_fail = corrupt_once = src_opens = 0; read_fail_at = -1; read_fail_at = -1; alloc_ok = 1; write_limit = -1;
     put_file("B:/DCIM/100CANON/IMG_0003.JPG", srcimg, srclen);
     put_file(SRC, srcimg, srclen);
 }
@@ -164,6 +167,9 @@ static void a_full_card_leaves_no_partial_file(void)
     CHECK_EQ(tf_dev_run(), TF_DEV_WRITE); CHECK_EQ(files_named("B:/DCIM/100CANON/T3I_"), 0); CHECK(original_intact());
     reset(); rename_fail = 1;
     CHECK_EQ(tf_dev_run(), TF_DEV_WRITE); CHECK(original_intact());
+    reset(); corrupt_once = 1;                                 /* pass 2 reads wrong bytes once: the check catches it, the retry works */
+    CHECK_EQ(tf_dev_run(), TF_DEV_OK);
+    CHECK(logged("retrying once")); CHECK(logged("flags=")); CHECK_EQ(corrupt_once, 0); CHECK_EQ(find(PRT), -1); CHECK(find(OUT) >= 0); CHECK(original_intact());
     reset(); flush_fail = 1;                                   /* the buffered tail is refused when it is flushed */
     CHECK_EQ(tf_dev_run(), TF_DEV_WRITE);
     CHECK_EQ(find(PRT), -1); CHECK_EQ(find(OUT), -1); CHECK(original_intact());

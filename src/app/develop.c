@@ -162,7 +162,9 @@ static void fail(int code, const char *msg, const char *part)
     (void)code;
 }
 
-int tf_dev_run(void)
+static int retry_ok;                    /* the last failure was the end-of-pass check, not a refusal: worth one more try */
+
+static int dev_once(void)
 {
     char src[40], dst[40], part[40], line[160], *p;
     int rc;
@@ -190,6 +192,7 @@ int tf_dev_run(void)
     strcpy(part + strlen(part) - 3, "PRT");
 
     clk_last = plat_us(); clk_total = 0; io_read_us = io_write_us = bytes_in = bytes_out = 0;
+    retry_ok = 0;
     unsigned t_start = now_us();
 
     if (!wk) wk = plat_alloc(sizeof *wk);
@@ -234,7 +237,7 @@ int tf_dev_run(void)
     p = tf_put_str(p, " bytes (codec "); p = tf_put_int(p, (int)sizeof *wk);
     p = tf_put_str(p, ", halation plane "); p = tf_put_int(p, (int)plane_cells); tf_put_str(p, ")");
     dlog("start ", line);
-    p = tf_put_str(line, "card buffers "); p = tf_put_int(p, (int)plat_io_buf_size()); tf_put_str(p, " bytes each (read-ahead and write-behind)");
+    p = tf_put_str(line, "card buffers "); p = tf_put_int(p, (int)plat_io_buf_size()); tf_put_str(p, " bytes each, reads asked 16384 at a time");
     dlog(line, 0);
 
     /* pass 1: halation analysis */
@@ -280,7 +283,12 @@ int tf_dev_run(void)
     if (rc || st.flags || wr.tail[0] != 0xFF || wr.tail[1] != 0xD9 || bytes_out < 1024) {
         fail(TF_DEV_CODEC, "Result failed its check: original untouched", part);
         p = tf_put_str(line, "codec rc="); p = tf_put_int(p, rc); p = tf_put_str(p, " flags="); p = tf_put_int(p, (int)st.flags);
+        p = tf_put_str(p, " scan_in="); p = tf_put_int(p, (int)st.scan_in_len);
+        p = tf_put_str(p, " out="); p = tf_put_int(p, (int)bytes_out);
+        p = tf_put_str(p, " tail="); p = tf_put_int(p, wr.tail[0] << 8 | wr.tail[1]);
         dlog(line, 0);
+        log_where("pass 2 ended", rc);           /* source offset and last read: where the data went wrong */
+        retry_ok = rc == 0 && st.flags != 0;     /* clean decode, odd end: bytes read wrongly, not a damaged file */
         return TF_DEV_CODEC;
     }
     p = tf_put_str(line, "pass 2 (develop + write): "); p = put_ms(p, t4 - t3);
@@ -300,4 +308,14 @@ int tf_dev_run(void)
     dlog(line, 0);
     say("Developed: ", name);
     return TF_DEV_OK;
+}
+
+int tf_dev_run(void)
+{
+    int r = dev_once();
+    if (r == TF_DEV_CODEC && retry_ok) {            /* a first run on the body once read bad bytes in pass 2 (cause not found) */
+        dlog("retrying once", 0);
+        r = dev_once();
+    }
+    return r;
 }
