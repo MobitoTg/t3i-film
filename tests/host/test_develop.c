@@ -17,7 +17,8 @@
 #define NF 12
 static struct { char path[64]; uint8_t *d; unsigned n; int used; } fs[NF];
 static struct { int f, pos, w, nth; } hd[8];
-static int src_opens;
+static int src_opens, mkdirs;
+int plat_mkdir(const char *p) { (void)p; mkdirs++; return 0; }
 static char logbuf[40][200]; static int nlog;
 static int busy_rc, safe, alloc_ok, write_limit, rename_fail, read_fail_at, flush_fail, corrupt_once;
 static unsigned fake_us;
@@ -77,8 +78,8 @@ int plat_file_rename(const char *a, const char *b) { int i = find(a); if (rename
 #include "../../src/app/develop.c"
 
 #define SRC "B:/DCIM/100CANON/IMG_0007.JPG"
-#define OUT "B:/DCIM/100CANON/T3I_0007.JPG"
-#define PRT "B:/DCIM/100CANON/T3I_0007.PRT"
+#define OUT "B:/T3IFILM/DEV/T3I_0007.JPG"
+#define PRT "B:/T3IFILM/DEV/T3I_0007.PRT"
 
 static uint8_t srcimg[100000]; static unsigned srclen;
 
@@ -94,7 +95,7 @@ static void make_image(void)
 static void reset(void)
 {
     for (int i = 0; i < NF; i++) if (fs[i].used) del(i);
-    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = flush_fail = corrupt_once = src_opens = 0; read_fail_at = -1; read_fail_at = -1; alloc_ok = 1; write_limit = -1;
+    memset(hd, 0, sizeof hd); nlog = 0; busy_rc = safe = rename_fail = flush_fail = corrupt_once = src_opens = mkdirs = 0; read_fail_at = -1; read_fail_at = -1; alloc_ok = 1; write_limit = -1;
     put_file("B:/DCIM/100CANON/IMG_0003.JPG", srcimg, srclen);
     put_file(SRC, srcimg, srclen);
 }
@@ -111,7 +112,8 @@ static void develops_the_newest_jpeg_into_a_new_file(void)
     CHECK(o >= 0);
     CHECK_EQ(find(PRT), -1);                                  /* the .PRT became the final name */
     CHECK(original_intact());
-    CHECK(files_named("B:/DCIM/100CANON/") == 3);             /* IMG_0003, IMG_0007, T3I_0007: nothing else */
+    CHECK(files_named("B:/DCIM/100CANON/") == 2);             /* IMG_0003, IMG_0007: DCIM is left exactly as it was */
+    CHECK_EQ(files_named("B:/T3IFILM/DEV/"), 1); CHECK_EQ(mkdirs, 1);
     if (o >= 0) {
         CHECK(fs[o].d[fs[o].n - 2] == 0xFF && fs[o].d[fs[o].n - 1] == 0xD9);
         CHECK(fs[o].n != srclen || memcmp(fs[o].d, srcimg, srclen));          /* it did change the picture */

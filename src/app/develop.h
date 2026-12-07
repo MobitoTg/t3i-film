@@ -5,7 +5,7 @@
  *
  * Takes the newest Canon JPEG on the card (highest DCIM folder, highest IMG_nnnn.JPG), applies halation 0.6
  * and mild grain with the coefficient-domain codec in src/codec, and writes the result as a NEW file next to it,
- * T3I_nnnn.JPG, through T3I_nnnn.PRT and a rename. The original is only ever opened for reading.
+ * T3I_nnnn.JPG in T3IFILM/DEV (outside DCIM, created if missing), through T3I_nnnn.PRT and a rename. The original is only ever opened for reading.
  * Runs in the tf_ui task and blocks for the whole job (tens of seconds on the camera). Time per pass and the
  * working memory go to LOG.TXT. */
 

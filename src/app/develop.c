@@ -16,6 +16,7 @@
 #include "../codec/halation.h"
 
 #define DCIM        "B:/DCIM"
+#define DEV_DIR     TF_APP_DIR "/DEV"       /* developed files live here, outside DCIM: Canon never lists or renumbers them */
 #define SAFE_PATH   TF_APP_DIR "/SAFE"
 
 /* The look for this test: mild grain, halation 0.6 (decision: slice 2 verdict). */
@@ -186,7 +187,7 @@ static int dev_once(void)
     char name[16];
     strcpy(name, best_file);
     memcpy(name, "T3I_", 4);                         /* T3I_nnnn.JPG */
-    p = tf_put_str(dst, DCIM "/"); p = tf_put_str(p, best_dir); p = tf_put_str(p, "/"); p = tf_put_str(p, name); *p = 0;
+    p = tf_put_str(dst, DEV_DIR "/"); p = tf_put_str(p, name); *p = 0;
     (void)dir_end;
     strcpy(part, dst);
     strcpy(part + strlen(part) - 3, "PRT");
@@ -257,6 +258,7 @@ static int dev_once(void)
 
     /* pass 2: develop into NAME.PRT */
     unsigned rd1 = io_read_us;
+    if (plat_mkdir(DEV_DIR) != 0) { fail(TF_DEV_WRITE, "Cannot create T3IFILM/DEV", 0); return TF_DEV_WRITE; }
     if (plat_file_exists(part)) plat_file_remove(part);      /* a leftover from a power cut; ours by name */
     wr_t wr;
     wr.h = plat_fopen_w(part);
