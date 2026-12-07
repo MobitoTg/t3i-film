@@ -13,6 +13,10 @@
 #ifndef T3I_PLAT_H
 #define T3I_PLAT_H
 
+/* Atomically set *flag to 1 and return what it held: 0 means the caller took it (ARM SWP). The flag is cleared by a plain
+ * write. For the few places two of our tasks could otherwise both start the same one-at-a-time job. */
+int plat_test_and_set(volatile int *flag);
+
 /* Sleep the calling task. The DryOS minimum is about 20 ms. */
 void plat_sleep(int ms);
 
@@ -179,6 +183,14 @@ int plat_prop_busy(void);
  * outcome to LOG.TXT either way. Sleeps: call from our own task only, never from the button hook. */
 int plat_prop_set(unsigned id, const void *buf, unsigned len);
 
+/* The guard properties of the darkroom (M5, docs/m5-queue.md section 15): free card space in clusters, the cluster size in
+ * bytes, the battery level (2 at full on the body; the scale below is not mapped yet) and Canon's auto-power-off setting in
+ * seconds. All int words, delivered by Canon; only watched, never written. */
+#define PLAT_PROP_FREE_SPACE    0x0201000a
+#define PLAT_PROP_CLUSTER_SIZE  0x02010007
+#define PLAT_PROP_BATTERY_POWER 0x80030004
+#define PLAT_PROP_AUTO_POWEROFF 0x80000024
+
 /* --- Card files, M3 --- */
 
 /* Read a whole file: its length, -1 if it cannot be opened, -2 if it is longer than max. */
@@ -200,6 +212,9 @@ int plat_file_remove(const char *path);
 /* Call cb(name, arg) for every regular file in dir, in directory order; cb returns nonzero to stop.
  * Returns the number of files seen, -1 if dir cannot be listed. Names are as Canon gives them (upper case 8.3). */
 int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void *arg);
+
+/* Like plat_dir_list, but the callback also gets the file's size in bytes (the directory entry's, no open needed). */
+int plat_dir_list_sz(const char *dir, int (*cb)(const char *name, unsigned size, void *arg), void *arg);
 
 /* --- Streaming card files (M4 develop hook) --- */
 

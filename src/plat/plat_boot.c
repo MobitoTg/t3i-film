@@ -10,6 +10,7 @@
 #include "plat.h"
 #include "vram_map.h"
 #include "fio_append.h"
+#include "log_lock.h"
 
 /* Raw DryOS file calls (stubs.S). They return a handle, or an error value. */
 extern FILE *_FIO_OpenFile(const char *name, unsigned mode);
@@ -83,11 +84,19 @@ static void op_seek_end(void *h) { FIO_SeekSkipFile(h, 0, SEEK_END); }
 static int op_write(void *h, const void *b, unsigned n) { return _FIO_WriteFile(h, b, n); }
 static void op_close(void *h) { FIO_CloseFile(h); }
 
+int plat_test_and_set(volatile int *flag)
+{
+    return ll_swap(flag);
+}
+
 int plat_log_append(const char *path, const char *line)
 {
     static const struct fio_ops ops = { op_open_rw, (void *(*)(const char *))_FIO_CreateFile,
                                         path_exists, op_seek_end, op_write, op_close };
-    return fio_append_line(&ops, path, line);
+    ll_acquire(plat_sleep);
+    int r = fio_append_line(&ops, path, line);
+    ll_release();
+    return r;
 }
 
 int plat_screen_ready(void)

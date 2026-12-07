@@ -41,6 +41,10 @@ static const unsigned watch_ids[] = {
     PLAT_PROP_PICSET_STD + 3, PLAT_PROP_PICSET_STD + 4, PLAT_PROP_PICSET_STD + 5,
     PLAT_PROP_WB_MODE_PH, PLAT_PROP_WB_KELVIN_PH, PLAT_PROP_WB_MODE_LV, PLAT_PROP_WB_KELVIN_LV,
     PLAT_PROP_WBS_GM, PLAT_PROP_WBS_BA,
+#ifndef T3I_PROBE
+    /* the darkroom's guards (the probe build watches the same ones through PROBE_IDS) */
+    PLAT_PROP_FREE_SPACE, PLAT_PROP_CLUSTER_SIZE, PLAT_PROP_BATTERY_POWER, PLAT_PROP_AUTO_POWEROFF,
+#endif
 #ifdef T3I_PROBE
 #define PROBE_ID(name, id) id,
     PROBE_IDS(PROBE_ID)

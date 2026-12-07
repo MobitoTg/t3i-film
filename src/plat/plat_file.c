@@ -57,7 +57,7 @@ int plat_file_remove(const char *path)
     return plat_file_exists(path) ? -1 : 0;
 }
 
-int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void *arg)
+int plat_dir_list_sz(const char *dir, int (*cb)(const char *name, unsigned size, void *arg), void *arg)
 {
     struct fio_file f;
     struct fio_dirent *d = _FIO_FindFirstEx(dir, &f);
@@ -68,11 +68,25 @@ int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void 
         if (f.mode & ATTR_DIRECTORY)
             continue;
         n++;
-        if (cb(f.name, arg))
+        if (cb(f.name, f.size, arg))
             break;
     } while (FIO_FindNextEx(d, &f) == 0);
     FIO_FindClose(d);
     return n;
+}
+
+struct dl_adapt { int (*cb)(const char *, void *); void *arg; };
+static int dl_adapt_cb(const char *name, unsigned size, void *arg)
+{
+    struct dl_adapt *a = arg;
+    (void)size;
+    return a->cb(name, a->arg);
+}
+
+int plat_dir_list(const char *dir, int (*cb)(const char *name, void *arg), void *arg)
+{
+    struct dl_adapt a = { cb, arg };
+    return plat_dir_list_sz(dir, dl_adapt_cb, &a);
 }
 
 /* --- streaming files (M4): the develop hook reads and writes JPEGs in pieces --- */
