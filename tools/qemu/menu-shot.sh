@@ -25,8 +25,16 @@ python3 tools/mkqueue.py --mode "$MODE" "$OUT/q.dat"
 $FAT mkdir "$img" /T3IFILM
 $FAT put "$img" "$OUT/q.dat" /T3IFILM/QUEUE.DAT
 
-# boot, first button at 40 s (Trash opens the menu), Down twice at 46 s to sit on "Develop now", shot at 52 s
-tools/qemu/run.sh --boot --display none --sd "$img" --timeout 60 \
+# boot; Trash at 40 s opens the menu, three Downs (clamped on the last row), VRAM dump at 52 s = the menu;
+# Trash again at 54 s closes it, dump at 62 s = the shooting screen with the overlay counter
+rm -f build/qemu-run/menu$MODE.bin build/qemu-run/over$MODE.bin
+tools/qemu/run.sh --boot --display none --sd "$img" --timeout 66 \
     --mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 47 "sendkey kp_2" --mon-at 48 "sendkey kp_2" \
-    --screendump "$OUT/menu$MODE.ppm" --shot-after 52 >"$OUT/menu$MODE.serial" 2>&1 || true
-ls -la "$OUT"/menu$MODE.* 2>/dev/null
+    --mon-at 52 "pmemsave 0x2007100 518400 menu$MODE.bin" \
+    --mon-at 54 "sendkey delete" --mon-at 62 "pmemsave 0x2007100 518400 over$MODE.bin" >"$OUT/shot$MODE.serial" 2>&1 || true
+for w in menu over; do
+    python3 -I tools/qemu/vram2png.py build/qemu-run/$w$MODE.bin "$OUT/$w$MODE.ppm"
+    convert "$OUT/$w$MODE.ppm" "$OUT/$w$MODE.png"
+done
+python3 -I tools/fatimg.py get "$img" /T3IFILM/LOG.TXT >"$OUT/LOG$MODE.TXT" || true
+ls -la "$OUT"/menu$MODE.png "$OUT"/over$MODE.png
