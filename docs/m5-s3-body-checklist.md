@@ -1,4 +1,4 @@
-# M5 S3: body checklist (about 40 minutes)
+# M5 S3 + S4: body checklist (about 50 minutes)
 
 Purpose: the first run of the darkroom worker on the sacrificial body (docs/m5-queue.md, S3). It answers the yield check (does a queue of photos being developed slow a burst?) and the four open questions of section 15.3: the battery scale below full, live view and movie signals, whether free space is refreshed after **our own** writes, and whether the 0.2-0.5 s queue rewrites delay a capture. It develops real photos in the background for the first time on this body, so read "If anything goes wrong" first.
 
@@ -11,7 +11,7 @@ What you will see: nothing new on screen. The worker is silent: you can only tel
 ## 1. Boot (2 minutes)
 
 1. Note the battery bars and the Auto power off value. Power on. Expect two LED blinks and the overlay with the version.
-2. **Press any button once** (for example half-press the shutter and release). Reason: on the probe, Canon's GUI state stayed at 1 after power-on until the first user action, and the worker treats state 1 as "playback or menu" and waits. If your first photo is never developed without a button press, that is a finding; note it.
+2. **Press any button once** (for example half-press the shutter and release). Reason: on the probe, Canon's GUI state stayed at 1 after power-on until the first user action, and the worker treats state 1 as "playback or menu" and waits. If your first photo is never developed without a button press, that is a finding; note it. (S4: the Trash menu's status line says **Darkroom: waiting for first button** until then; check it in section 6 step 1.)
 3. Leave the camera alone for 30 s.
 
 ## 2. Yield check: burst with and without a queue (15 minutes)
@@ -55,14 +55,27 @@ The worker keeps a running count of what it wrote and subtracts it from Canon's 
 2. Shoot 3 JPEGs, wait until the LED has been off for a minute (they are developed: about 3 x 6.5 MB added by the developed files), then shoot **1 more** photo (Canon then delivers a fresh free-space value) and wait 10 s.
 3. Power off with the switch. In LOG.TXT the `prop FREE_SPACE` lines before and after the developing, plus the `own writes since ...` line, answer it. Please also note the free space or remaining-shots count Canon shows after.
 
-## 6. Finish
+## 6. The menu (S4, 10 minutes)
+
+Do this with a few photos waiting: first put the darkroom in Manual (step 3), shoot 3 JPEGs, then come back. Write down what each line says.
+
+1. Right after power-on (before any button), press **Trash** (it counts as the first button, so look fast). If you can, note the status line at the bottom of the menu: it should read **Darkroom: waiting for first button** until a key has been pressed, then change to a waiting line. If Canon's state never was 1, note that too.
+2. Menu rows after the recipes: **Develop now (N waiting)** and **Darkroom: Auto** (or Manual). The status line shows the darkroom (**Darkroom: N waiting**, **Developing 2 of 5: IMG_9840 (64%)**, **Darkroom paused: ...** with the reason, **Darkroom: Manual, N waiting**). Picking a recipe shows that recipe's line instead until you close and reopen the menu.
+3. Highlight **Darkroom: Auto** and press **SET**. It flips to **Manual**; the status line says **Darkroom: Manual, N waiting**. Shoot 3 JPEGs, wait 30 s: nothing is developed (card LED stays quiet).
+4. Highlight **Develop now (3 waiting)** and press **SET**. The row becomes **Stop developing**. Close the menu (Trash): the card LED works and the overlay under the version says **Developing 1 of 3 (x%)**. The menu itself stays responsive while it works (no freeze, the arrows still move). Wait for **Darkroom: all developed** (the row then returns to **Develop now (0 waiting)** and does nothing).
+5. Put the mode back to **Auto**, shoot 2 photos, **Develop now** with only 1 waiting, then SET on **Stop developing** mid-photo: the developing stops at the next safe point (the photo stays queued; the overlay says **Darkroom: N waiting** again). Write what you saw.
+6. Overlay counter on the shooting screen: **Darkroom: N waiting** whenever photos are queued, **Developing i of n (p%)** while working, **Darkroom: all developed** once the queue emptied. Check that no old text is left over after the numbers change.
+7. Power off with the switch; keep LOG.TXT and QUEUE.DAT as in the finish below (the queue's `MODE` line must match the last choice you made).
+
+## 7. Finish
 
 Power off with the **power switch**, take the card out, and **copy** (never move) `T3IFILM/LOG.TXT` and `T3IFILM/QUEUE.DAT` to the PC (the developed files can stay on the card; Lady reads the card, you do not have to copy them). Send both files with your notes:
 
 - battery bars before and after each step; any bar change with the time,
 - frames and seconds of the four bursts,
 - anything odd (a Canon message, a missed shot, lag, the card LED behaviour, a photo that was never developed),
-- the live view and movie observations from step 4.
+- the live view and movie observations from step 4,
+- the menu observations from section 6 (every status line you saw, whether the first-button line appeared, whether the menu stayed responsive while developing).
 
 ## If anything goes wrong
 
