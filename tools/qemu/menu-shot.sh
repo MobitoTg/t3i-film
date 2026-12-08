@@ -23,7 +23,14 @@ done
 img=$OUT/menu$MODE.img
 tools/make-sd-image.sh --size-mib 1024 --autoexec build/qemu/AUTOEXEC.BIN "$img" >/dev/null
 $FAT mkdir "$img" /DCIM/100CANON
-for n in 1 2 3; do $FAT put "$img" $OUT/photos/P$n.jpg "/DCIM/100CANON/IMG_000$n.JPG"; done
+for n in 1 2 3; do
+    src=$OUT/photos/P$n.jpg
+    if [ "${STOP:-}" = 1 ] && [ $n = 1 ]; then   # a body-sized first photo (about 3 s in the emulator): time to press Stop
+        src=$OUT/photos/BIG.jpg
+        [ -s "$src" ] || convert -size 5184x3456 -seed 7 plasma:fractal -depth 8 ppm:- 2>/dev/null | cjpeg -sample 2x1 -quality 88 -baseline -outfile "$src"
+    fi
+    $FAT put "$img" "$src" "/DCIM/100CANON/IMG_000$n.JPG"
+done
 python3 tools/mkqueue.py --mode "$MODE" "$OUT/q.dat"
 $FAT mkdir "$img" /T3IFILM
 $FAT put "$img" "$OUT/q.dat" /T3IFILM/QUEUE.DAT
@@ -38,10 +45,10 @@ TMO=66
 if [ "${STOP:-}" = 1 ]; then
     # no recipe files on the image: row 0 Stock, row 1 Develop now, row 2 Darkroom mode. SET on row 1 starts a develop, the
     # second SET (STOP_AT) stops it; the third SET, a second later, must change nothing.
-    A=${STOP_AT:-56}; E=${STOP_END:-110}
+    A=${STOP_AT:-49}; E=${STOP_END:-110}
     SHOTS=(--mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 48 "sendkey spc"
            --mon-at "$A" "sendkey spc" --mon-at "$((A + 1))" "sendkey spc"
-           --mon-at "$((A + 3))" "pmemsave 0x2007100 518400 stop$MODE.bin"
+           --mon-at "$((A + 2))" "pmemsave 0x2007100 518400 stop$MODE.bin"
            --mon-at "$E" "pmemsave 0x2007100 518400 stopped$MODE.bin")
     SHOTNAMES="stop stopped"
     TMO=$((E + 4))
