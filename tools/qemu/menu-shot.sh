@@ -39,8 +39,8 @@ if [ "${STOP:-}" = 1 ]; then
     # no recipe files on the image: row 0 Stock, row 1 Develop now, row 2 Darkroom mode. SET on row 1 starts a develop, the
     # second SET (STOP_AT) stops it; the third SET, a second later, must change nothing.
     A=${STOP_AT:-56}; E=${STOP_END:-110}
-    SHOTS=(--mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 48 "sendkey kp_5"
-           --mon-at "$A" "sendkey kp_5" --mon-at "$((A + 1))" "sendkey kp_5"
+    SHOTS=(--mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 48 "sendkey spc"
+           --mon-at "$A" "sendkey spc" --mon-at "$((A + 1))" "sendkey spc"
            --mon-at "$((A + 3))" "pmemsave 0x2007100 518400 stop$MODE.bin"
            --mon-at "$E" "pmemsave 0x2007100 518400 stopped$MODE.bin")
     SHOTNAMES="stop stopped"
