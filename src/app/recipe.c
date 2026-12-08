@@ -157,6 +157,27 @@ static int rcp_blank(char c)
     return c == ' ' || c == '\t';
 }
 
+/* v..v+n is the rest of the line, comment and trailing blanks already cut. */
+static void rcp_do_hint(struct pstate *ps, const char *v, unsigned n)
+{
+    while (n && rcp_blank(*v)) {
+        v++;
+        n--;
+    }
+    if (ps->r->set & TF_R_HINT)
+        return rcp_fail(ps, "hint given twice");
+    if (n == 0)
+        return rcp_fail(ps, "empty hint");
+    if (n >= TF_RCP_HINT_LEN)
+        return rcp_fail(ps, "hint too long");
+    for (unsigned i = 0; i < n; i++)
+        if (v[i] < 0x20 || v[i] > 0x7E)
+            return rcp_fail(ps, "bad character in hint");
+    memcpy(ps->r->hint, v, n);
+    ps->r->hint[n] = 0;
+    ps->r->set |= TF_R_HINT;
+}
+
 static void rcp_do_line(struct pstate *ps, const char *s, unsigned n)
 {
     for (unsigned i = 0; i < n; i++)
@@ -191,6 +212,8 @@ static void rcp_do_line(struct pstate *ps, const char *s, unsigned n)
         if (i >= n || s[i] != '=' || i == ks)
             return rcp_fail(ps, "bad line (expected key=value)");
         unsigned kn = i - ks, vs = ++i;
+        if (rcp_is(s + ks, kn, "hint"))
+            return rcp_do_hint(ps, s + vs, n - vs);     /* the rest of the line, spaces and all */
         while (i < n && !rcp_blank(s[i]))
             i++;
         if (i == vs)

@@ -14,6 +14,7 @@ static int alloc_ok = 1, blits, saves, restores;
 static int has_boot, has_safe, ticks, mkdirs, texts, logs, screen_up, logs_gui;
 static char last_log[128], last_text[64], gui_log[8][64];
 
+static char text_at_y[PLAT_SCREEN_H][96];   /* the last text drawn with its top at each y */
 static int draw_at[64];  /* value of ticks at each text draw */
 static int gui_state, gui_mode, display_on = 1, props_started, prop_delivered = 1;
 static void (*on_sleep)(int tick);
@@ -66,10 +67,12 @@ void plat_on_button(int (*cb)(int)) { button_cb = cb; }
 const struct tf_font tf_font_title = { 39, 31, 0, 0 }, tf_font_body = { 28, 22, 0, 0 }, tf_font_small = { 20, 16, 0, 0 };
 int tf_draw_text(const struct tf_surface *s, const struct tf_font *f, int x, int y, const char *t, const struct tf_ramp *r)
 {
-    (void)s; (void)f; (void)x; (void)y; (void)r;
+    (void)s; (void)f; (void)x; (void)r;
     if (texts < 64) draw_at[texts] = ticks;
     texts++;
     snprintf(last_text, sizeof last_text, "%s", t);
+    if (y >= 0 && y < PLAT_SCREEN_H)
+        snprintf(text_at_y[y], sizeof text_at_y[y], "%s", t);
     return (int)strlen(t) * 8;
 }
 
@@ -97,6 +100,8 @@ int tf_rcp_count(void) { return 3; }
 void tf_rcp_label(int i, char *out, unsigned max) { snprintf(out, max, "%s", row_text[i]); }
 void tf_rcp_pick(int i) { rcp_picks++; rcp_last_pick = i; }
 const char *tf_rcp_status(void) { return ""; }
+static struct tf_recipe fake_rcp[3];   /* rows 1 and 2 are recipes; tests fill in valid and hint */
+const struct tf_recipe *tf_rcp_get(int i) { return i >= 1 && i < 3 ? &fake_rcp[i] : NULL; }
 static int dev_runs;
 int tf_dev_run(void) { dev_runs++; return 0; }
 const char *tf_dev_status(void) { return ""; }

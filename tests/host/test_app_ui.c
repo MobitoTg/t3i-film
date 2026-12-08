@@ -283,6 +283,97 @@ static void the_darkroom_rows_follow_the_recipes_and_do_not_block(void)
     fake_dark.forced = 0;
 }
 
+/* The status line's text is `text` (0: the darkroom's line). */
+static int status_is(const char *text)
+{
+    char dl[96];
+    if (!text) {
+        struct tf_dark_status ds;
+        tf_dark_status_get(&ds);
+        tf_dark_status_line(&ds, dl, sizeof dl);
+        text = dl;
+    }
+    return !strcmp(text_at_y[STATUS_Y], text);
+}
+
+/* Paint the status strip (and the 2 px either side fb_text's ink may reach) with junk; after a redraw it must all be black. */
+static void soil_status(void)
+{
+    for (int y = STATUS_Y; y < STATUS_Y + tf_font_small.height; y++)
+        memset(fb + y * PLAT_SCREEN_W + ROW_X - 2, 0xAB, ROW_W + 4);
+}
+
+static int status_clean(void)
+{
+    for (int y = STATUS_Y; y < STATUS_Y + tf_font_small.height; y++)
+        for (int x = ROW_X - 2; x < ROW_X + ROW_W + 2; x++)
+            if (fb[y * PLAT_SCREEN_W + x] != PLAT_COLOR_BLACK)
+                return 0;
+    return 1;
+}
+
+static void a_highlighted_recipe_shows_its_hint(void)
+{
+    reset();
+    fake_dark = (struct tf_dark_status){ TF_DS_WAITING, 'A', 0, 3, 1, 3, 0, "", "Canon busy", 0, 0 };
+    memset(fake_rcp, 0, sizeof fake_rcp);
+    memset(text_at_y, 0, sizeof text_at_y);
+    fake_rcp[1].valid = fake_rcp[2].valid = 1;
+    strcpy(fake_rcp[1].hint, "Everyday, people, wandering. Expose +2/3");
+    strcpy(fake_rcp[2].hint, "Short");
+    button_cb(TRASH); tick();
+    CHECK(status_is(0));                                   /* Stock: the darkroom's line */
+    CHECK(!status_is("Short"));                            /* (the check can fail) */
+    int b = blits;
+    soil_status();
+    button_cb(PLAT_BTN_DOWN); tick();                      /* row 1 */
+    CHECK(status_is(fake_rcp[1].hint));
+    CHECK(status_clean());
+    CHECK_EQ(blits - b, 1);                                /* rows and status line in one flush: no flicker */
+    soil_status();
+    button_cb(PLAT_BTN_DOWN); tick();                      /* row 2: shorter, the long one's pixels cleared */
+    CHECK(status_is("Short"));
+    CHECK(status_clean());
+    for (int i = 0; i < REFRESH_TICKS; i++) tick();        /* the 500 ms refresh keeps it */
+    CHECK(status_is("Short"));
+    soil_status();
+    button_cb(PLAT_BTN_DOWN); tick();                      /* Develop now: darkroom again */
+    CHECK(status_is(0));
+    CHECK(status_clean());
+    button_cb(PLAT_BTN_DOWN); tick();                      /* the Darkroom row */
+    CHECK(status_is(0));
+    for (int i = 0; i < REFRESH_TICKS; i++) tick();
+    CHECK(status_is(0));
+    button_cb(PLAT_BTN_UP); button_cb(PLAT_BTN_UP); button_cb(PLAT_BTN_UP); tick();   /* back to row 1 in one tick */
+    CHECK(status_is(fake_rcp[1].hint));
+    button_cb(PLAT_BTN_UP); tick();                        /* Stock */
+    CHECK(status_is(0));
+    /* no hint, or an invalid recipe: the darkroom's line */
+    fake_rcp[1].hint[0] = 0;
+    fake_rcp[2].valid = 0;
+    button_cb(PLAT_BTN_DOWN); tick();
+    CHECK(status_is(0));
+    button_cb(PLAT_BTN_DOWN); tick();
+    CHECK(status_is(0));
+    /* after a pick the recipe layer's line stays as before, hint or not */
+    fake_rcp[2].valid = 1;
+    button_cb(PLAT_BTN_SET); tick();
+    CHECK(status_is(tf_rcp_status()));
+    button_cb(PLAT_BTN_UP); tick();
+    button_cb(PLAT_BTN_DOWN); tick();
+    CHECK(status_is(tf_rcp_status()));
+    for (int i = 0; i < REFRESH_TICKS; i++) tick();
+    CHECK(status_is(tf_rcp_status()));
+    button_cb(TRASH); tick();                              /* reopened: Stock, the darkroom's line, hints again */
+    button_cb(TRASH); tick();
+    CHECK(status_is(0));
+    button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN); tick();
+    CHECK(status_is("Short"));
+    button_cb(TRASH); tick();
+    memset(fake_rcp, 0, sizeof fake_rcp);
+    fake_dark = (struct tf_dark_status){ .code = TF_DS_IDLE, .mode = 'A' };
+}
+
 static void arrows_pass_when_canon_owns_the_screen(void)
 {
     reset();
@@ -388,6 +479,7 @@ int main(void)
     RUN(panel_redraws_every_500ms_while_open);
     RUN(arrows_are_consumed_only_while_open_and_move_the_row);
     RUN(the_darkroom_rows_follow_the_recipes_and_do_not_block);
+    RUN(a_highlighted_recipe_shows_its_hint);
     RUN(arrows_pass_when_canon_owns_the_screen);
     RUN(suppress_pairs_with_restore_on_every_close_path);
     RUN(no_suppression_without_opening);

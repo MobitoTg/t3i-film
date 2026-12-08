@@ -2,6 +2,8 @@
 #include <string.h>
 #include "t3i_test.h"
 #include "../../src/app/recipe.c"
+#include "../../src/app/gfx.c"
+#include "../../src/app/font_data.c"
 
 static struct tf_recipe R;
 
@@ -196,6 +198,58 @@ static void shipped_samples_and_fixture(void)
     CHECK(!strcmp(R.name, "TEST invalid")); CHECK(strstr(R.err, "contrast") != NULL);
 }
 
+static void hint_takes_the_rest_of_its_line(void)
+{
+    CHECK(parse("name=A\nbase=standard\n"));
+    CHECK(!strcmp(R.hint, "")); CHECK(!(R.set & TF_R_HINT));             /* absent: empty */
+    CHECK(parse("hint=Sunny paths, lawns, snapshots\n"));
+    CHECK(!strcmp(R.hint, "Sunny paths, lawns, snapshots")); CHECK(R.set & TF_R_HINT);
+    CHECK(parse("HINT=  Expose +2/3   \r\nname=X\n"));                    /* trimmed both ends, key ignores case */
+    CHECK(!strcmp(R.hint, "Expose +2/3")); CHECK(!strcmp(R.name, "X"));
+    CHECK(parse("base=standard contrast=1 hint=after pairs, base=x stays text ; comment\n"));
+    CHECK(!strcmp(R.hint, "after pairs, base=x stays text")); CHECK_EQ(R.contrast, 1);
+    CHECK(!(R.set & TF_R_SATURATION));
+    CHECK(parse("hint=" "%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%" "\n"));    /* exactly 40, the widest glyph */
+    CHECK_EQ((int)strlen(R.hint), 40);
+    CHECK(!parse("hint=" "%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%" "\n"));   /* 41 */
+    CHECK(strstr(R.err, "hint too long") != NULL);
+    CHECK(!strcmp(R.hint, ""));
+    CHECK(!parse("hint=\n"));
+    CHECK(!parse("hint=   ; only a comment\n"));
+    CHECK(!parse("hint=a\nhint=b\n"));
+    CHECK(!parse("hint=tab\there\n"));
+    CHECK(strstr(R.err, "bad character in hint") != NULL);
+    CHECK(!parse("hint=caf\xc3\xa9\n"));
+    CHECK(!parse("name=Bad hint\nhint=x\x01y\n"));
+    CHECK(!strcmp(R.name, "Bad hint"));                                  /* still listed by name, never applied */
+}
+
+/* The hint cap is a character count: any TF_RCP_HINT_LEN - 1 characters of the small font, ink included, must fit
+ * the menu's 640 px status line (ui.c: 720 px screen, 40 px margins), which is cleared 2 px wider on each side. */
+static void the_longest_hint_fits_one_status_line(void)
+{
+    int widest = 0, left = 0, right = 0;
+    for (int c = TF_FONT_FIRST; c <= TF_FONT_LAST; c++) {
+        const struct tf_glyph *g = &tf_font_small.glyphs[c - TF_FONT_FIRST];
+        if (g->adv > widest) widest = g->adv;
+        if (g->w && g->xo < left) left = g->xo;
+        if (g->w && g->xo + g->w - g->adv > right) right = g->xo + g->w - g->adv;
+    }
+    CHECK((TF_RCP_HINT_LEN - 1) * widest <= 720 - 2 * 40);
+    CHECK(left >= -2 && right <= 2);
+}
+
+static void shipped_recipes_have_hints(void)
+{
+    static const char *const files[] = { "PORTRA", "VELVIA", "GOLD", "FUJI400H", "TRIX" };
+    for (unsigned i = 0; i < sizeof files / sizeof files[0]; i++) {
+        char path[64] = "../../recipes/";
+        strcat(strcat(path, files[i]), ".RCP");
+        CHECK(parse_file(path));
+        CHECK(R.hint[0] != 0);
+    }
+}
+
 int main(void)
 {
     RUN(parses_the_architecture_example);
@@ -209,5 +263,8 @@ int main(void)
     RUN(cross_field_rules);
     RUN(keeps_the_callers_file_name);
     RUN(shipped_samples_and_fixture);
+    RUN(hint_takes_the_rest_of_its_line);
+    RUN(the_longest_hint_fits_one_status_line);
+    RUN(shipped_recipes_have_hints);
     return TEST_RESULT;
 }

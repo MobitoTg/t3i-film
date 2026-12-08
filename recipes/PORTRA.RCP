@@ -1,5 +1,6 @@
 ; Kodak Portra 400. Everyday and people: soft contrast, peachy warm skin, olive-gold greens.
 ; Auto WB plus a fixed amber/magenta push, so sun and shade both come out warm. Expose +2/3.
 name=Portra 400
+hint=Everyday, people, wandering. Expose +2/3
 base=portrait contrast=-3 saturation=1 tone=0 sharpness=2
 wb=auto wbs_ba=5 wbs_gm=-1

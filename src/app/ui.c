@@ -51,6 +51,7 @@ static volatile int pick_req;      /* row + 1 the user pressed SET on; the tf_ui
 static int top, drawn_top;         /* first visible row */
 static volatile int restore_ok;    /* closing under Canon's own steam must not paint old pixels back */
 static int panel_drawn, since, drawn_sel, suppressed;
+static const char *drawn_hint;     /* the hint on the status line, 0 when it shows something else */
 static int show_rcp;               /* the status row shows the recipe layer's line (after a recipe pick) instead of the darkroom's */
 static int overlay_seen;           /* photos were waiting: the overlay may say "all developed" */
 
@@ -244,8 +245,23 @@ static void draw_status(const char *text)
         tf_dark_status_line(&ds, line, sizeof line);
         text = line;
     }
-    fb_rect(ROW_X, STATUS_Y, ROW_W, 24, PLAT_COLOR_BLACK);
+    fb_rect(ROW_X - 2, STATUS_Y, ROW_W + 4, 24, PLAT_COLOR_BLACK);     /* as wide as fb_text's ink, so no glyph edge stays behind */
     fb_text(ROW_X, STATUS_Y, &tf_font_small, &ramp_on_black, text);
+}
+
+/* Row `row`'s usage hint, or 0. Stock, Develop now, the Darkroom row and invalid recipes have none. */
+static const char *row_hint(int row)
+{
+    const struct tf_recipe *r = tf_rcp_get(row);
+    return r && r->valid && r->hint[0] ? r->hint : 0;
+}
+
+/* The status line while `row` is highlighted: the recipe layer's line after a pick, else the row's hint, else the
+ * darkroom's line. */
+static void draw_status_for(int row)
+{
+    drawn_hint = show_rcp ? 0 : row_hint(row);
+    draw_status(show_rcp ? tf_rcp_status() : drawn_hint);
 }
 
 /* Keep the highlighted row inside the window of ROW_VISIBLE rows. */
@@ -268,7 +284,7 @@ static void draw_screen_fb(void)
         draw_row(i);
     drawn_sel = sel;
     drawn_top = top;
-    draw_status(show_rcp ? tf_rcp_status() : 0);
+    draw_status_for(drawn_sel);
     fb_text(ROW_X, HINT_Y, &tf_font_small, &ramp_on_black, "Up/Down: move   SET: apply   TRASH: close");
 }
 
@@ -468,16 +484,19 @@ void tf_ui_tick(int gs, int gm, int on)
             if (top != drawn_top) {
                 draw_screen_fb();           /* the window scrolled: every row moves */
             } else {
+                int now = sel;
                 draw_row(drawn_sel);        /* only the row that lost the highlight and the one that gained it */
-                draw_row(sel);
+                draw_row(now);
+                drawn_sel = now;
+                if (!show_rcp && row_hint(now) != drawn_hint)
+                    draw_status_for(now);   /* hint in, hint out, or one hint for another */
             }
-            drawn_sel = sel;
             fb_flush();
             tf_stat_add(&st_move, tf_us_elapsed(tm, plat_us()));
         } else if (++since >= REFRESH_TICKS) {
             for (int r = tf_rcp_count(); r <= tf_rcp_count() + 1; r++)
                 draw_row(r);                /* the darkroom's rows and status line follow the worker */
-            draw_status(show_rcp ? tf_rcp_status() : 0);
+            draw_status_for(drawn_sel);
             dirty(0, 0, PLAT_SCREEN_W, PLAT_SCREEN_H);
             unsigned tf0 = plat_us();
             fb_flush();

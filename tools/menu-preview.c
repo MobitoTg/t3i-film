@@ -39,6 +39,7 @@ int tf_rcp_count(void) { return 4; }
 void tf_rcp_label(int i, char *out, unsigned max) { snprintf(out, max, "%s", labels[i]); }
 void tf_rcp_pick(int i) { (void)i; }
 const char *tf_rcp_status(void) { return "Applied: Test warm negative"; }
+const struct tf_recipe *tf_rcp_get(int i) { (void)i; return NULL; }
 static struct tf_dark_status dstat = { TF_DS_WAITING, 'A', 0, 3, 1, 3, 0, "", "Canon busy" };
 void tf_dark_input(void) {}
 void tf_dark_status_get(struct tf_dark_status *o) { *o = dstat; }

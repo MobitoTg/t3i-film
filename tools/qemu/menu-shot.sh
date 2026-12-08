@@ -7,6 +7,8 @@
 #   STOP=1 tools/qemu/menu-shot.sh M   the Stop sequence instead: Develop now, then Stop while the first photo runs;
 #                                      stop$MODE.png is the "Stopping..." row, stopped$MODE.png the row after the photo finished
 #                                      (STOP_AT / STOP_END: seconds of the Stop press and of the last shot)
+#   RCP_DIR=recipes DOWNS=3 tools/qemu/menu-shot.sh M   those .RCP files on the card, and that many Downs before the menu
+#                                      shot (default 3): a highlighted recipe row with its hint on the status line
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -21,7 +23,7 @@ for n in 1 2 3; do   # synthetic photos only
 done
 
 img=$OUT/menu$MODE.img
-tools/make-sd-image.sh --size-mib 1024 --autoexec build/qemu/AUTOEXEC.BIN "$img" >/dev/null
+tools/make-sd-image.sh --size-mib 1024 --autoexec build/qemu/AUTOEXEC.BIN ${RCP_DIR:+--recipes "$RCP_DIR"} "$img" >/dev/null
 $FAT mkdir "$img" /DCIM/100CANON
 for n in 1 2 3; do
     src=$OUT/photos/P$n.jpg
@@ -35,10 +37,11 @@ python3 tools/mkqueue.py --mode "$MODE" "$OUT/q.dat"
 $FAT mkdir "$img" /T3IFILM
 $FAT put "$img" "$OUT/q.dat" /T3IFILM/QUEUE.DAT
 
-# boot; Trash at 40 s opens the menu, three Downs (clamped on the last row), VRAM dump at 52 s = the menu;
+# boot; Trash at 40 s opens the menu, DOWNS (3) Downs from 46 s, one a second (clamped on the last row), VRAM dump at 52 s = the menu;
 # Trash again at 54 s closes it, dump at 62 s = the shooting screen with the overlay counter
-SHOTS=(--mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 47 "sendkey kp_2" --mon-at 48 "sendkey kp_2"
-       --mon-at 52 "pmemsave 0x2007100 518400 menu$MODE.bin"
+SHOTS=(--mon-at 40 "sendkey delete")
+for ((d = 0; d < ${DOWNS:-3}; d++)); do SHOTS+=(--mon-at "$((46 + d))" "sendkey kp_2"); done   # DOWNS <= 5
+SHOTS+=(--mon-at 52 "pmemsave 0x2007100 518400 menu$MODE.bin"
        --mon-at 54 "sendkey delete" --mon-at 62 "pmemsave 0x2007100 518400 over$MODE.bin")
 SHOTNAMES="menu over"
 TMO=66
