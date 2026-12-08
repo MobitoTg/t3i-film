@@ -19,6 +19,7 @@ static const struct pg_entry pg_table[] = {
     { PLAT_PROP_WB_KELVIN_LV, 4, PG_KELVIN },
     { PLAT_PROP_WB_MODE_PH, 4, PG_WBMODE },
     { PLAT_PROP_WB_KELVIN_PH, 4, PG_KELVIN },
+    { PLAT_PROP_AE_COMP, 4, PG_EC },
 };
 #define pg_N_TABLE (sizeof pg_table / sizeof pg_table[0])
 
@@ -52,6 +53,30 @@ static int pg_in(int v, int lo, int hi)
     return v >= lo && v <= hi;
 }
 
+int plat_ec_decode(const void *b, int *eighths)
+{
+    unsigned v;
+    memcpy(&v, b, 4);
+    int x = (signed char)(v & 0xFF);
+    unsigned hi = v >> 8;
+    if (!(hi == 0 || (hi == 0xFFFFFF && x < 0)))
+        return 0;
+    int r = (x < 0 ? -x : x) % 8;
+    if (!pg_in(x, -40, 40) || !(r == 0 || r == 3 || r == 4 || r == 5))
+        return 0;
+    *eighths = x;
+    return 1;
+}
+
+/* Same setting? Bytes for everything but exposure compensation, which compares by value. */
+static int pg_same(const struct pg_entry *e, const unsigned char *a, const unsigned char *b, unsigned len)
+{
+    int x, y;
+    if (e->kind == PG_EC)
+        return len == 4 && plat_ec_decode(a, &x) && plat_ec_decode(b, &y) && x == y;
+    return memcmp(a, b, len) == 0;
+}
+
 int pg_check_value(const struct pg_entry *e, const void *buf, unsigned len)
 {
     const unsigned char *b = buf;
@@ -79,6 +104,10 @@ int pg_check_value(const struct pg_entry *e, const void *buf, unsigned len)
          * refused here: the only form we write is the form Canon reports. */
         unsigned v = (unsigned)pg_word(b, 0);
         return v <= 0xFF && pg_in((signed char)v, -9, 9) ? PLAT_PS_OK : PLAT_PS_RANGE;
+    }
+    case PG_EC: {
+        int x;
+        return plat_ec_decode(b, &x) ? PLAT_PS_OK : PLAT_PS_RANGE;
     }
     }
     return PLAT_PS_NOT_ALLOWED;
@@ -199,7 +228,7 @@ int pg_set(const struct pg_env *env, unsigned id, const void *buf, unsigned len)
                 return pg_fail(env, id, len, PLAT_PS_RANGE);
         }
     }
-    if (memcmp(cur, buf, len) == 0) {
+    if (pg_same(e, cur, buf, len)) {
         pg_log_line(env, id, len, "unchanged, not written", NULL, NULL);
         return PLAT_PS_OK;
     }
@@ -208,7 +237,7 @@ int pg_set(const struct pg_env *env, unsigned id, const void *buf, unsigned len)
     for (int i = 0; i < PG_READBACK_STEPS; i++) {
         env->sleep(PG_READBACK_STEP_MS);
         n = env->cur(id, got, sizeof got);
-        if (n == (int)len && memcmp(got, buf, len) == 0) {
+        if (n == (int)len && pg_same(e, got, buf, len)) {
             pg_log_line(env, id, len, "set, read-back ok", cur, buf);
             return PLAT_PS_OK;
         }

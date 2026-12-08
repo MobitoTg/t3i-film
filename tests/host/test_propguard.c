@@ -62,6 +62,7 @@ static void reset(void)
     put_int(PLAT_PROP_WB_MODE_PH, 0); put_int(PLAT_PROP_WB_MODE_LV, 0);
     put_int(PLAT_PROP_WB_KELVIN_PH, 5200); put_int(PLAT_PROP_WB_KELVIN_LV, 5200);
     put_int(PLAT_PROP_WBS_BA, 0); put_int(PLAT_PROP_WBS_GM, 0);
+    put_int(PLAT_PROP_AE_COMP, 0);
 }
 
 static int set_int(unsigned id, int v) { return pg_set(&env, id, &v, 4); }
@@ -69,7 +70,8 @@ static int set_int(unsigned id, int v) { return pg_set(&env, id, &v, 4); }
 static void whitelist_is_exactly_the_planned_ids(void)
 {
     unsigned want[] = { 0x02060001, 0x02060002, 0x02060003, 0x02060004, 0x02060005, 0x02060006, 0x80000028,
-                        0x80000010, 0x80000011, 0x80050018, 0x80050019, 0x8000000D, 0x8000000E };
+                        0x80000010, 0x80000011, 0x80050018, 0x80050019, 0x8000000D, 0x8000000E,
+                        0x80000008 /* PROP_AE: exposure compensation */ };
     CHECK_EQ(pg_count(), sizeof want / sizeof want[0]);
     for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) {
         CHECK(pg_find(want[i]) != NULL);
@@ -77,7 +79,8 @@ static void whitelist_is_exactly_the_planned_ids(void)
     }
     unsigned no[] = { 0, 0x8000003D /*ALO*/, 0x8000004a /*HTP*/, 0x80000071 /*userdef base (DIGIC 8 layout)*/, 0x0206000a,
                       0x80000066 /*DIGIC 8 settings id*/, 0x80000020, 0x02060007, 0x02060000, 0x8000000C, 0x8000000F,
-                      0x80020000, 0x80030033, 0xFFFFFFFF, 0x02020000 /* PROP_CUSTOM_WB's neighbours */, 0x02020001 };
+                      0x80020000, 0x80030033, 0xFFFFFFFF, 0x02020000 /* PROP_CUSTOM_WB's neighbours */, 0x02020001,
+                      0x80000009 /* PROP_STROBO_AECOMP: flash comp. is Canon's */, 0x8000000B /* AEB */, 0x80000007 };
     for (unsigned i = 0; i < sizeof no / sizeof no[0]; i++)
         CHECK(pg_find(no[i]) == NULL);
 }
@@ -282,6 +285,69 @@ static void every_refusal_is_logged(void)
     CHECK(strstr(logs[2], "SAFE") != NULL);
 }
 
+/* PROP_AE in 1/8 stop: the low-byte form (and Canon's sign-extended form) of every third and half step in +-5 stops */
+static void exposure_comp_range_forms_and_steps(void)
+{
+    reset();
+    for (int x = -45; x <= 45; x++) {
+        int r = (x < 0 ? -x : x) % 8;
+        int ok = x >= -40 && x <= 40 && (r == 0 || r == 3 || r == 4 || r == 5);
+        CHECK_EQ(set_int(PLAT_PROP_AE_COMP, x & 0xFF), ok ? PLAT_PS_OK : PLAT_PS_RANGE);
+        if (ok) CHECK_EQ(get_int(PLAT_PROP_AE_COMP), x & 0xFF);
+        if (x < 0) CHECK_EQ(set_int(PLAT_PROP_AE_COMP, x), ok ? PLAT_PS_OK : PLAT_PS_RANGE);   /* sign-extended */
+    }
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, (int)0xFFFFFF05), PLAT_PS_RANGE);    /* upper bytes set on a positive value */
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 0x100), PLAT_PS_RANGE);
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 0x0103), PLAT_PS_RANGE);
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 0x80), PLAT_PS_RANGE);               /* -128 */
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, (int)0x80000000), PLAT_PS_RANGE);
+    int e;
+    unsigned char b[4] = { 0xFB, 0, 0, 0 };
+    CHECK(plat_ec_decode(b, &e)); CHECK_EQ(e, -5);
+    b[1] = b[2] = b[3] = 0xFF;
+    CHECK(plat_ec_decode(b, &e)); CHECK_EQ(e, -5);
+    b[3] = 0x7F;
+    CHECK(!plat_ec_decode(b, &e));
+}
+
+/* Canon may hold the value sign-extended: the same setting is neither rewritten nor a read-back failure */
+static void exposure_comp_compares_by_value(void)
+{
+    reset();
+    put_int(PLAT_PROP_AE_COMP, -5);                                          /* 0xFFFFFFFB */
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 0xFB), PLAT_PS_OK);
+    CHECK_EQ(requests, 0);
+    CHECK(strstr(logs[nlogs - 1], "unchanged") != NULL);
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 0xFD), PLAT_PS_OK);                  /* -3 */
+    CHECK_EQ(requests, 1);
+    CHECK_EQ(get_int(PLAT_PROP_AE_COMP), 0xFD);
+    reset(); mode_mangle = 1;                                                /* Canon reports 3 ^ 1 = 2/8: another value */
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 3), PLAT_PS_READBACK);
+    reset(); mode_ignore = 1;
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 5), PLAT_PS_READBACK);
+    CHECK(strstr(logs[nlogs - 1], "FAILED") != NULL);
+}
+
+/* Canon delivers PROP_AE with a length other than 4: refuse, write nothing */
+static void exposure_comp_refused_when_canons_length_differs(void)
+{
+    reset();
+    unsigned char two[2] = { 0, 0 };
+    put_cur(PLAT_PROP_AE_COMP, two, 2);
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 5), PLAT_PS_LEN);
+    unsigned char eight[8] = { 0 };
+    put_cur(PLAT_PROP_AE_COMP, eight, 8);
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 5), PLAT_PS_LEN);
+    CHECK_EQ(pg_set(&env, PLAT_PROP_AE_COMP, two, 2), PLAT_PS_LEN);
+    CHECK_EQ(requests, 0);
+    CHECK(strstr(logs[nlogs - 1], "length mismatch") != NULL);
+    safe_on = 1; put_int(PLAT_PROP_AE_COMP, 0);
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 5), PLAT_PS_SAFE);
+    safe_on = 0; busy_code = PLAT_PS_BUSY;
+    CHECK_EQ(set_int(PLAT_PROP_AE_COMP, 5), PLAT_PS_BUSY);
+    CHECK_EQ(requests, 0);
+}
+
 int main(void)
 {
     RUN(whitelist_is_exactly_the_planned_ids);
@@ -296,5 +362,8 @@ int main(void)
     RUN(unchanged_value_is_not_written);
     RUN(readback_is_checked_and_logged);
     RUN(every_refusal_is_logged);
+    RUN(exposure_comp_range_forms_and_steps);
+    RUN(exposure_comp_compares_by_value);
+    RUN(exposure_comp_refused_when_canons_length_differs);
     return TEST_RESULT;
 }

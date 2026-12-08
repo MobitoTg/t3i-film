@@ -63,7 +63,10 @@ static int equal_to_before(void)
 {
     for (unsigned i = 0; i < tf_rcp_managed_count(); i++) {
         unsigned char v[MAXV];
-        int n = plat_prop_read(tf_rcp_managed_id(i), v, MAXV);
+        unsigned id = tf_rcp_managed_id(i);
+        int n = plat_prop_read(id, v, MAXV);
+        if (id == PLAT_PROP_AE_COMP && n < 0 && before_len[i] < 0)
+            continue;                                   /* optional, and never delivered: nothing to compare */
         if (n != before_len[i] || n <= 0 || memcmp(v, before[i], (unsigned)n) != 0)
             return 0;
     }
@@ -97,7 +100,14 @@ static void refusals(void)
     probe(PLAT_PROP_WB_KELVIN_LV, 4300);
     probe(PLAT_PROP_WBS_BA, 2);
     probe(PLAT_PROP_WBS_GM, 2);
+    probe(PLAT_PROP_AE_COMP, 5);                           /* +2/3 stop */
     int v = 1, r;
+    r = plat_prop_set(PLAT_PROP_AE_COMP, &v, 4);           /* 1/8 stop: not a third or half step */
+    say(r == PLAT_PS_RANGE ? "ok: exposure comp. 1/8 refused (range)" : "FAIL: exposure comp. 1/8 not refused", 0);
+    v = 3;
+    r = plat_prop_set(PLAT_PROP_AE_COMP, &v, 2);           /* wrong length */
+    say(r == PLAT_PS_LEN ? "ok: 2-byte exposure comp. write refused (length)" : "FAIL: 2-byte exposure comp. not refused", 0);
+    v = 1;
     r = plat_prop_set(0x8000003D, &v, 4);                  /* ALO: not on the whitelist */
     say(r == PLAT_PS_NOT_ALLOWED ? "ok: ALO write refused (not whitelisted)" : "FAIL: ALO write not refused", 0);
     v = 99999;

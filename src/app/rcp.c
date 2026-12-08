@@ -4,6 +4,12 @@
  * Which property carries which recipe field, and how it is encoded, is Magic Lantern's for DIGIC 4/5
  * (picstyle.c, lens.c); the checks that stand between us and Canon's NVRAM are in plat_prop_set.
  * Fields we do not write (ALO, HTP, Monochrome filter/toning) are logged as skipped, never guessed.
+ *
+ * Exposure compensation (PROP_AE) is optional: it is written only when Canon has delivered it with length 4, the
+ * user's original value is in ORIG.CFG, the mode dial is on P, Tv or Av, and both values decode; otherwise it is
+ * left alone and the reason logged. Invariant: we never write it unless ORIG.CFG holds the user's own value. An
+ * ORIG.CFG from a build before ec= has none: the next apply adds Canon's current value to it (which we cannot
+ * have changed, by that invariant), keeping every other line as it was.
  */
 #include <string.h>
 #include "main.h"
@@ -22,8 +28,11 @@ static const unsigned managed[] = {
     PLAT_PROP_PICSET_STD + 3, PLAT_PROP_PICSET_STD + 4, PLAT_PROP_PICSET_STD + 5,
     PLAT_PROP_PICTURE_STYLE, PLAT_PROP_WBS_GM, PLAT_PROP_WBS_BA,
     PLAT_PROP_WB_MODE_LV, PLAT_PROP_WB_KELVIN_LV, PLAT_PROP_WB_MODE_PH, PLAT_PROP_WB_KELVIN_PH,
+    PLAT_PROP_AE_COMP,                      /* last, and optional: see above */
 };
 #define N_MANAGED (sizeof managed / sizeof managed[0])
+#define N_REQUIRED (N_MANAGED - 1)
+#define EC_ID PLAT_PROP_AE_COMP
 
 unsigned tf_rcp_managed_count(void) { return N_MANAGED; }
 unsigned tf_rcp_managed_id(unsigned i) { return i < N_MANAGED ? managed[i] : 0; }
@@ -94,6 +103,8 @@ void tf_rcp_init(void)
     char line[80];
     char *p = tf_put_str(line, "rcp init: orig=");
     p = tf_put_str(p, orig_state > 0 ? "yes" : orig_state < 0 ? "UNUSABLE" : "no");
+    if (orig_state > 0 && !tf_snap_find(&orig, EC_ID))
+        p = tf_put_str(p, " (no exposure comp.)");
     p = tf_put_str(p, " state=");
     p = tf_put_str(p, !state_known ? "none" : active[0] ? active : "STOCK");
     plat_log_append(TF_LOG_FILE, line);
@@ -119,10 +130,11 @@ static void save_state(const char *file)
 
 /* --- property images --- */
 
+/* Every required setting, then exposure compensation if Canon has delivered it. */
 static int read_cur(struct tf_snap *s)
 {
     memset(s, 0, sizeof *s);
-    for (unsigned i = 0; i < N_MANAGED; i++) {
+    for (unsigned i = 0; i < N_REQUIRED; i++) {
         struct tf_prop_val *v = &s->p[i];
         int n = plat_prop_read(managed[i], v->data, TF_VAL_MAX);
         if (n <= 0) {
@@ -132,8 +144,38 @@ static int read_cur(struct tf_snap *s)
         v->id = managed[i];
         v->len = (unsigned)n;
     }
-    s->n = N_MANAGED;
+    s->n = N_REQUIRED;
+    struct tf_prop_val *e = &s->p[N_REQUIRED];
+    int n = plat_prop_read(EC_ID, e->data, TF_VAL_MAX);
+    if (n > 0) {
+        e->id = EC_ID;
+        e->len = (unsigned)n;
+        s->n++;
+    }
     return 0;
+}
+
+/* The same setting? Bytes, except exposure compensation, which compares by value (Canon may report either form). */
+static int same_val(const struct tf_prop_val *a, const struct tf_prop_val *b)
+{
+    int x, y;
+    if (a->len != b->len)
+        return 0;
+    if (a->id == EC_ID)
+        return a->len == 4 && plat_ec_decode(a->data, &x) && plat_ec_decode(b->data, &y) && x == y;
+    return memcmp(a->data, b->data, a->len) == 0;
+}
+
+/* Canon's exposure compensation as we may store and write it back: 4 bytes in a form we know. */
+static int ec_usable(const struct tf_prop_val *v)
+{
+    int x;
+    return v && v->id == EC_ID && v->len == 4 && plat_ec_decode(v->data, &x);
+}
+
+static int ec_abs(int x)
+{
+    return x < 0 ? -x : x;
 }
 
 static struct tf_prop_val *val(struct tf_snap *s, unsigned id)
@@ -172,15 +214,94 @@ static void patch(struct tf_snap *d, const struct tf_recipe *r)
         rlog("rcp skipped (encoding not verified for the 600D): alo htp mono_filter mono_toning", 0);
 }
 
-/* Write what differs, then read everything back once more. */
-static int push(const struct tf_snap *cur, const struct tf_snap *want)
+/* Exposure compensation for the target `want` (ORIG with the recipe laid over it; r is NULL for Stock). Returns 1
+ * if push writes and verifies it, 0 if it stays as it is, with the reason logged. *missed is set when the camera
+ * then may differ from the target: the recipe's ec= not set, or the original not put back. Fails closed. */
+static int ec_plan(const struct tf_snap *cur, struct tf_snap *want, const struct tf_recipe *r, int *missed)
+{
+    const struct tf_prop_val *c = tf_snap_find(cur, EC_ID);
+    struct tf_prop_val *w = val(want, EC_ID);
+    int ce = 0, oe = 0, mode = -1, target = 0;
+    int asked = r && (r->set & TF_R_EC);
+    const char *why = 0;
+    if (!c)
+        why = "Canon has not delivered it";
+    else if (c->len != 4)
+        why = "Canon's length is not 4";
+    else if (!w)
+        why = "ORIG.CFG has no original value";
+    else if (w->len != 4 || !plat_ec_decode(c->data, &ce) || !plat_ec_decode(w->data, &oe))
+        why = "a value we do not understand";
+    else if (plat_prop_get(PLAT_PROP_SHOOTING_MODE, &mode) != 0 || mode < 0 || mode > 2)
+        why = "mode dial not on P, Tv or Av";
+    else {
+        target = oe;
+        if (asked) {
+            target = tf_recipe_ec_eighths(r->ec);
+            if (target == TF_EC_BAD)
+                why = "bad ec value";
+            else if (r->ec % 3 && (ec_abs(ce) % 8 == 4 || ec_abs(oe) % 8 == 4))
+                why = "camera is on 1/2-stop steps";
+        }
+    }
+    if (why) {
+        int known = c && w && c->len == 4 && w->len == 4 && plat_ec_decode(c->data, &ce) && plat_ec_decode(w->data, &oe);
+        *missed = asked || (w && !(known && ce == oe));
+        rlog(*missed ? "rcp exposure comp. NOT set: " : "rcp exposure comp. left alone: ", why);
+        return 0;
+    }
+    *missed = 0;
+    if (target == ce)
+        *w = *c;                        /* already there, in Canon's own bytes */
+    else
+        set_word(w, 0, target & 0xFF);  /* the low-byte form (plat.h) */
+    char line[80];
+    char *p = tf_put_str(line, "rcp exposure comp. in 1/8 stop: now ");
+    p = tf_put_int(p, ce);
+    p = tf_put_str(p, " target ");
+    tf_put_int(p, target);
+    plat_log_append(TF_LOG_FILE, line);
+    return 1;
+}
+
+/* An ORIG.CFG from before ec= has no exposure compensation. Add Canon's current value, which is still the user's
+ * own (we never write it without an original), and replace the file only if the new one decodes back to the old
+ * snapshot plus that one line. Any doubt: leave ORIG.CFG as it is, and ec_plan then skips the write. */
+static void ec_add_to_orig(const struct tf_snap *cur)
+{
+    const struct tf_prop_val *c = tf_snap_find(cur, EC_ID);
+    int x;
+    if (tf_snap_find(&orig, EC_ID) || !ec_usable(c))
+        return;
+    plat_ec_decode(c->data, &x);
+    static struct tf_snap more, back;
+    more = orig;
+    if (more.n >= TF_SNAP_MAX)
+        return;
+    more.p[more.n++] = *c;
+    int n = tf_orig_encode(&more, cfgbuf, sizeof cfgbuf);
+    int ok = n > 0 && tf_orig_decode(cfgbuf, (unsigned)n, &back) == 0 && back.n == more.n;
+    for (unsigned i = 0; ok && i < more.n; i++)
+        ok = back.p[i].id == more.p[i].id && back.p[i].len == more.p[i].len &&
+             memcmp(back.p[i].data, more.p[i].data, more.p[i].len) == 0;
+    if (!ok || plat_file_write_atomic(ORIG_PATH, cfgbuf, (unsigned)n) != 0) {
+        rlog("rcp ORIG.CFG unchanged: could not add exposure comp.", 0);
+        return;
+    }
+    orig = more;
+    rlog_int("rcp ORIG.CFG had no exposure comp.: added Canon's current value (1/8 stop) ", x, 0);
+}
+
+/* Write what differs, then read everything back once more. Exposure compensation only if with_ec. */
+static int push(const struct tf_snap *cur, const struct tf_snap *want, int with_ec)
 {
     int changed = 0;
-    for (unsigned i = 0; i < N_MANAGED; i++) {
+    unsigned count = N_REQUIRED + (with_ec ? 1 : 0);
+    for (unsigned i = 0; i < count; i++) {
         const struct tf_prop_val *c = tf_snap_find(cur, managed[i]), *w = tf_snap_find(want, managed[i]);
         if (!c || !w || c->len != w->len)
             return TF_RCP_NO_PROPS;
-        if (memcmp(c->data, w->data, w->len) == 0)
+        if (same_val(c, w))
             continue;
         int rc = plat_prop_set(w->id, w->data, w->len);
         if (rc != PLAT_PS_OK) {
@@ -194,16 +315,16 @@ static int push(const struct tf_snap *cur, const struct tf_snap *want)
     struct tf_snap now;
     if (read_cur(&now))
         return TF_RCP_NO_PROPS;
-    for (unsigned i = 0; i < N_MANAGED; i++) {
+    for (unsigned i = 0; i < count; i++) {
         const struct tf_prop_val *c = tf_snap_find(&now, managed[i]), *w = tf_snap_find(want, managed[i]);
-        if (!c || !w || c->len != w->len || memcmp(c->data, w->data, w->len) != 0) {
+        if (!c || !w || !same_val(c, w)) {
             rlog_int("rcp VERIFY FAILED on property ", (int)managed[i], 0);
             return TF_RCP_VERIFY;
         }
     }
     char line[80];
     char *p = tf_put_str(line, "rcp verified: all ");
-    p = tf_put_int(p, (int)N_MANAGED);
+    p = tf_put_int(p, (int)count);
     p = tf_put_str(p, " settings match the target, wrote ");
     tf_put_int(p, changed);
     plat_log_append(TF_LOG_FILE, line);
@@ -230,17 +351,26 @@ int tf_rcp_apply(const struct tf_recipe *r)
     if (orig_state < 0)
         return TF_RCP_ORIG_BAD;
     if (orig_state == 0) {              /* first apply: keep the user's own settings */
-        int n = tf_orig_encode(&cur, cfgbuf, sizeof cfgbuf);
+        struct tf_snap keep = cur;
+        if (keep.n > N_REQUIRED && !ec_usable(&keep.p[N_REQUIRED]))
+            keep.n = N_REQUIRED;        /* only an exposure compensation we could write back goes in */
+        int n = tf_orig_encode(&keep, cfgbuf, sizeof cfgbuf);
         if (n < 0 || plat_file_write_atomic(ORIG_PATH, cfgbuf, (unsigned)n) != 0)
             return TF_RCP_ORIG_WRITE;
-        orig = cur;
+        orig = keep;
         orig_state = 1;
-        rlog_int("rcp ORIG.CFG saved, settings: ", (int)cur.n, 0);
+        rlog_int("rcp ORIG.CFG saved, settings: ", (int)keep.n, 0);
+    } else {
+        ec_add_to_orig(&cur);
     }
     want = orig;
     patch(&want, r);
-    int rc = push(&cur, &want);
-    if (rc == TF_RCP_OK || rc == TF_RCP_VERIFY)
+    int missed;
+    int with_ec = ec_plan(&cur, &want, r, &missed);
+    int rc = push(&cur, &want, with_ec);
+    if (rc == TF_RCP_OK && missed)
+        rc = TF_RCP_PARTIAL;
+    if (rc == TF_RCP_OK || rc == TF_RCP_VERIFY || rc == TF_RCP_PARTIAL)
         save_state(r->file);
     return rc;
 }
@@ -258,14 +388,20 @@ int tf_rcp_restore(void)
     int g = gate();
     if (g)
         return g;
-    struct tf_snap cur;
+    struct tf_snap cur, want = orig;
     if (read_cur(&cur))
         return TF_RCP_NO_PROPS;
-    int rc = push(&cur, &orig);
+    int missed;
+    int with_ec = ec_plan(&cur, &want, NULL, &missed);
+    int rc = push(&cur, &want, with_ec);
     if (rc != TF_RCP_OK)
         return rc;
-    rlog("rcp restored: every managed setting equals ORIG.CFG byte for byte", 0);
     save_state("");
+    if (missed) {                       /* keep ORIG.CFG, so a later Stock can put exposure compensation back */
+        rlog("rcp restored all but exposure comp.: ORIG.CFG kept", 0);
+        return TF_RCP_PARTIAL;
+    }
+    rlog("rcp restored: every managed setting equals ORIG.CFG", 0);
     if (plat_file_remove(ORIG_PATH) == 0) {
         orig_state = 0;
         memset(&orig, 0, sizeof orig);
@@ -386,6 +522,8 @@ void tf_rcp_pick(int i)
     rlog_int("rcp result ", rc, 0);
     switch (rc) {
     case TF_RCP_OK:       set_status(r ? "Applied: " : "Stock settings restored", r ? (r->name[0] ? r->name : r->file) : 0); break;
+    case TF_RCP_PARTIAL:  set_status(r ? "Applied, except exposure comp.: " : "Stock restored, except exposure comp. (LOG.TXT)",
+                                     r ? (r->name[0] ? r->name : r->file) : 0); break;
     case TF_RCP_NOTHING:  set_status("Already stock: nothing to restore", 0); break;
     case TF_RCP_INVALID:  set_status("Invalid recipe: ", r->err); break;
     case TF_RCP_SAFE:     set_status("SAFE file present: nothing written", 0); break;

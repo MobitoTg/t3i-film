@@ -6,7 +6,7 @@
  * that line: a one-line usage tip shown on the recipe's menu row. Keys and enum values ignore case.
  * Unknown keys are ignored. Every key we know is range-checked; one bad value, a repeated key, a stray word,
  * a non-ASCII byte or an inconsistent combination makes the whole recipe invalid, and an invalid recipe is
- * listed but never applied. M3 acts on the L1a fields only: style=*.PST, grain, halation and finish are
+ * listed but never applied. M3 acts on the L1a fields and ec= only: style=*.PST, grain, halation and finish are
  * recognised and left alone (they belong to later milestones). */
 
 #define TF_RCP_MAX_BYTES 4096
@@ -25,7 +25,8 @@ enum {
     TF_R_NAME = 1 << 13,
     /* known keys we accept and do not act on in M3 */
     TF_R_STYLE = 1 << 14, TF_R_GRAIN = 1 << 15, TF_R_HALATION = 1 << 16, TF_R_FINISH = 1 << 17,
-    TF_R_HINT = 1 << 18
+    TF_R_HINT = 1 << 18,
+    TF_R_EC = 1 << 19
 };
 
 /* base: index of Canon's preset style (also the offset of its settings property). */
@@ -45,7 +46,15 @@ struct tf_recipe {
     unsigned set;                       /* TF_R_ bits */
     int base, contrast, saturation, tone, sharpness, mono_filter, mono_toning;
     int wb, kelvin, wbs_ba, wbs_gm, alo, htp;
+    int ec;                             /* exposure compensation in thirds of a stop, -6..6 (ec=-2 .. ec=+2) */
 };
+
+/* ec= takes -2, -5/3, -4/3, -1, -2/3, -1/3, 0, +1/3, +2/3, +1, +4/3, +5/3, +2 (a positive value may drop the '+').
+ * Canon's exposure compensation (PROP_AE) counts in 1/8 stop, with thirds rounded as ML's expo_value_rounding_ok
+ * allows (remainders 0, 3, 5): 1/3 = 3, 2/3 = 5, 1 = 8, 4/3 = 11, 5/3 = 13, 2 = 16. Returns the eighths for
+ * thirds in -6..6, or TF_EC_BAD. */
+#define TF_EC_BAD 0x7FFF
+int tf_recipe_ec_eighths(int thirds);
 
 /* Parse len bytes of a recipe file. Always fills *r (name, hint and err included); returns r->valid. */
 int tf_recipe_parse(const char *buf, unsigned len, struct tf_recipe *r);

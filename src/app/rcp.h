@@ -16,6 +16,7 @@
 enum {
     TF_RCP_OK = 0,
     TF_RCP_NOTHING = 1,         /* restore with no snapshot: the camera is already stock */
+    TF_RCP_PARTIAL = 2,         /* done, except exposure compensation, which was left alone (reason in LOG.TXT) */
     TF_RCP_INVALID = -1,        /* the recipe file is flagged invalid */
     TF_RCP_SAFE = -2,           /* T3IFILM/SAFE exists */
     TF_RCP_BUSY = -3,           /* capture, recording, Canon screen, or state not known yet */
@@ -48,7 +49,8 @@ int tf_rcp_apply(const struct tf_recipe *r);
 int tf_rcp_restore(void);
 int tf_rcp_last_ps(void);                           /* plat_prop_set's code behind the last TF_RCP_WRITE */
 
-/* The settings we may touch, in write order (for tests and the emulator self-test). */
+/* The settings we may touch, in write order (for tests and the emulator self-test). The last one, exposure
+ * compensation, is optional: Canon may not have delivered it. */
 unsigned tf_rcp_managed_count(void);
 unsigned tf_rcp_managed_id(unsigned i);
 

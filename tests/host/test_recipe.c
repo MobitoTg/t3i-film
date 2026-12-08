@@ -258,6 +258,65 @@ static void shipped_recipes_have_hints(void)
     }
 }
 
+/* ec=: the thirds from -2 to +2, a '+' optional on positive values, everything else invalid */
+static void exposure_comp_thirds(void)
+{
+    static const struct { const char *s; int thirds; } good[] = {
+        { "-2", -6 }, { "-5/3", -5 }, { "-4/3", -4 }, { "-1", -3 }, { "-2/3", -2 }, { "-1/3", -1 }, { "0", 0 },
+        { "+1/3", 1 }, { "+2/3", 2 }, { "+1", 3 }, { "+4/3", 4 }, { "+5/3", 5 }, { "+2", 6 },
+        { "1/3", 1 }, { "2/3", 2 }, { "1", 3 }, { "4/3", 4 }, { "5/3", 5 }, { "2", 6 } };
+    for (unsigned i = 0; i < sizeof good / sizeof good[0]; i++) {
+        char t[32];
+        snprintf(t, sizeof t, "base=standard ec=%s\n", good[i].s);
+        CHECK(parse(t));
+        CHECK(R.set & TF_R_EC);
+        CHECK_EQ(R.ec, good[i].thirds);
+    }
+    CHECK(parse("EC=-1/3\n")); CHECK_EQ(R.ec, -1);                         /* key ignores case; ec alone is fine */
+    CHECK(parse("base=standard\n")); CHECK(!(R.set & TF_R_EC)); CHECK_EQ(R.ec, 0);
+    static const char *const bad[] = { "3", "+3", "-3", "7/3", "-7/3", "6/3", "3/3", "0/3", "-0", "+0", "1/2", "2/6",
+        "1/4", "+1/3x", "1/3/3", "1.0", "0.33", "+", "-", "/3", "1/", "1//3", "01", "+01/3", "+2/3+", "a", "1/3;", "++1" };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        char t[32];
+        snprintf(t, sizeof t, "name=X\nec=%s\n", bad[i]);
+        int ok = parse(t);
+        if (!strcmp(bad[i], "1/3;")) { CHECK(ok); continue; }           /* ';' starts a comment: that is ec=1/3 */
+        CHECK(!ok);
+        CHECK(strstr(R.err, "ec not") != NULL);
+        CHECK(!strcmp(R.name, "X"));
+    }
+    CHECK(!parse("ec=\n"));
+    CHECK(!parse("ec=1/3 ec=1/3\n")); CHECK(strstr(R.err, "twice") != NULL);
+}
+
+/* thirds to Canon's eighths: the table ML's rounding accepts (remainders 0, 3, 5) */
+static void exposure_comp_eighths_table(void)
+{
+    static const int want[13] = { -16, -13, -11, -8, -5, -3, 0, 3, 5, 8, 11, 13, 16 };
+    for (int t = -6; t <= 6; t++) {
+        int e = tf_recipe_ec_eighths(t);
+        CHECK_EQ(e, want[t + 6]);
+        int r = (e < 0 ? -e : e) % 8;
+        CHECK(r == 0 || r == 3 || r == 5);
+    }
+    CHECK_EQ(tf_recipe_ec_eighths(7), TF_EC_BAD);
+    CHECK_EQ(tf_recipe_ec_eighths(-7), TF_EC_BAD);
+}
+
+/* the five film recipes carry the agreed exposure compensation */
+static void shipped_recipes_exposure_comp(void)
+{
+    static const struct { const char *f; int thirds; } want[] = {
+        { "PORTRA", 2 }, { "VELVIA", -1 }, { "GOLD", 1 }, { "FUJI400H", 3 }, { "TRIX", 0 } };
+    for (unsigned i = 0; i < sizeof want / sizeof want[0]; i++) {
+        char path[64] = "../../recipes/";
+        strcat(strcat(path, want[i].f), ".RCP");
+        CHECK(parse_file(path));
+        CHECK(R.set & TF_R_EC);
+        CHECK_EQ(R.ec, want[i].thirds);
+    }
+}
+
 int main(void)
 {
     RUN(parses_the_architecture_example);
@@ -274,5 +333,8 @@ int main(void)
     RUN(hint_takes_the_rest_of_its_line);
     RUN(shipped_hints_fit_beside_the_names);
     RUN(shipped_recipes_have_hints);
+    RUN(exposure_comp_thirds);
+    RUN(exposure_comp_eighths_table);
+    RUN(shipped_recipes_exposure_comp);
     return TEST_RESULT;
 }

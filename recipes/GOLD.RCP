@@ -4,3 +4,4 @@ name=Gold 200
 hint=Sunny paths, lawns, snapshots
 base=standard contrast=1 saturation=2 tone=2 sharpness=3
 wb=kelvin kelvin=6500 wbs_ba=2 wbs_gm=2
+ec=+1/3   ; exposure compensation, set when picked (P, Tv or Av)

@@ -153,6 +153,17 @@ unsigned plat_us(void);
 #define PLAT_PROP_WB_KELVIN_LV  0x80050019
 #define PLAT_PROP_WBS_GM        0x80000010  /* len 4, signed, -9..9 */
 #define PLAT_PROP_WBS_BA        0x80000011
+/* Exposure compensation: ML property.h:152 `PROP_AE 0x80000008 // signed 8-bit value`, written by ML as a 4-byte
+ * int (lens.c:2698 prop_request_change_wait(PROP_AE, &ae, 4, 100)) and read as (int8_t) of the first word
+ * (lens.c:1701). Units 1/8 stop; thirds are 3 and 5 (lens.c:302-303); the 600D range is +-5 stops (MAX_AE_EV 5,
+ * platform/600D.102/consts.h:201). We write the low-byte form (as Canon reports WB shift on this body) and
+ * compare by the signed low byte, as ML does (lens.c:2699). */
+#define PLAT_PROP_AE_COMP       0x80000008
+/* 1 and *eighths set if the 4 bytes at b are an exposure compensation Canon uses: the signed byte in the low
+ * byte with the rest 0, or sign-extended (as ML writes it), within the 600D's +-5 stops and on a third or half
+ * step (lens.c:302-303); else 0. Two values are the same setting when their eighths are equal: plat_prop_set's
+ * "unchanged" and read-back checks compare them that way. Pure: no camera access. */
+int plat_ec_decode(const void *b, int *eighths);
 
 /* plat_prop_set() results. */
 enum {

@@ -109,6 +109,38 @@ static void rcp_mark(struct pstate *ps, unsigned bit)
     ps->r->set |= bit;
 }
 
+int tf_recipe_ec_eighths(int thirds)
+{
+    static const signed char eighths[] = { 0, 3, 5, 8, 11, 13, 16 };
+    if (thirds < -6 || thirds > 6)
+        return TF_EC_BAD;
+    return thirds < 0 ? -eighths[-thirds] : eighths[thirds];
+}
+
+/* ec=: optional sign, then 0, 1 or 2, or n/3 with n one of 1, 2, 4, 5. Zero takes no sign. */
+static void rcp_put_ec(struct pstate *ps, const char *v, unsigned n)
+{
+    int neg = 0, sign = 0, t;
+    if (ps->r->set & TF_R_EC)
+        return rcp_fail(ps, "key given twice");
+    if (n && (v[0] == '-' || v[0] == '+')) {
+        neg = v[0] == '-';
+        sign = 1;
+        v++;
+        n--;
+    }
+    if (n == 1 && v[0] >= '0' && v[0] <= '2')
+        t = 3 * (v[0] - '0');
+    else if (n == 3 && v[1] == '/' && v[2] == '3' && (v[0] == '1' || v[0] == '2' || v[0] == '4' || v[0] == '5'))
+        t = v[0] - '0';
+    else
+        return rcp_fail(ps, "ec not -2..+2 in thirds");
+    if (t == 0 && sign)
+        return rcp_fail(ps, "ec not -2..+2 in thirds");
+    ps->r->ec = neg ? -t : t;
+    ps->r->set |= TF_R_EC;
+}
+
 static void rcp_do_pair(struct pstate *ps, const char *k, unsigned kn, const char *v, unsigned vn)
 {
     struct tf_recipe *r = ps->r;
@@ -129,6 +161,7 @@ static void rcp_do_pair(struct pstate *ps, const char *k, unsigned kn, const cha
     else if (rcp_is(k, kn, "wbs_gm"))     rcp_put_int(ps, TF_R_WBS_GM, v, vn, -9, 9, &r->wbs_gm, "wbs_gm not -9..9");
     else if (rcp_is(k, kn, "alo"))        rcp_put_choice(ps, TF_R_ALO, v, vn, rcp_alos, &r->alo, "bad alo");
     else if (rcp_is(k, kn, "htp"))        rcp_put_choice(ps, TF_R_HTP, v, vn, rcp_htps, &r->htp, "bad htp");
+    else if (rcp_is(k, kn, "ec"))         rcp_put_ec(ps, v, vn);
     else if (rcp_is(k, kn, "style"))      rcp_mark(ps, TF_R_STYLE);      /* later milestones: accepted, not acted on */
     else if (rcp_is(k, kn, "grain"))      rcp_mark(ps, TF_R_GRAIN);
     else if (rcp_is(k, kn, "halation"))   rcp_mark(ps, TF_R_HALATION);

@@ -11,8 +11,8 @@
 
 /* --- fake Canon: properties --- */
 static struct { unsigned id; unsigned len; unsigned char d[PG_MAX_LEN]; int have; } store[32];
-static int nstore, busy_code, requests, side_effect;
-static unsigned ignore_id;
+static int nstore, busy_code, requests, side_effect, sext_ec, fail_atomic, mode_dial;
+static unsigned ignore_id, req_ids[64];
 static void put_cur(unsigned id, const void *d, unsigned len)
 {
     for (int i = 0; i < nstore; i++)
@@ -49,7 +49,7 @@ static int nlog;
 int plat_file_exists(const char *p) { return fidx(p) >= 0 || (!strcmp(p, TF_APP_DIR "/SAFE") && safe_file); }
 int plat_log_append(const char *p, const char *l) { (void)p; if (nlog < 200) snprintf(logbuf[nlog++], 160, "%s", l); return 0; }
 int plat_file_read(const char *p, void *b, unsigned max) { int i = fidx(p); if (i < 0) return -1; if ((unsigned)fs[i].len > max) return -2; memcpy(b, fs[i].data, (size_t)fs[i].len); return fs[i].len; }
-int plat_file_write_atomic(const char *p, const void *b, unsigned n) { atomic_writes++; int i = fidx(p); if (i < 0) for (i = 0; fs[i].used; i++) ; fs[i].used = 1; strcpy(fs[i].path, p); memcpy(fs[i].data, b, n); fs[i].len = (int)n; return 0; }
+int plat_file_write_atomic(const char *p, const void *b, unsigned n) { if (fail_atomic) return -1; atomic_writes++; int i = fidx(p); if (i < 0) for (i = 0; fs[i].used; i++) ; fs[i].used = 1; strcpy(fs[i].path, p); memcpy(fs[i].data, b, n); fs[i].len = (int)n; return 0; }
 int plat_file_remove(const char *p) { int i = fidx(p); if (i >= 0) { fs[i].used = 0; removes++; } return 0; }
 int plat_file_recover(const char *p, int (*v)(const void *, unsigned), void *s, unsigned m) { (void)v; (void)s; (void)m; return fidx(p) >= 0; }
 int plat_dir_list(const char *dir, int (*cb)(const char *, void *), void *arg)
@@ -68,9 +68,14 @@ static int e_safe(void) { return plat_file_exists(TF_APP_DIR "/SAFE"); }
 static int e_busy(void) { return busy_code; }
 static void e_req(unsigned id, const void *b, unsigned len)
 {
+    if (requests < 64) req_ids[requests] = id;
     requests++;
     if (id == ignore_id) return;
     put_cur(id, b, len);
+    if (sext_ec && id == PLAT_PROP_AE_COMP && len == 4) {  /* Canon reports exposure comp. sign-extended */
+        int v = (signed char)((const unsigned char *)b)[0];
+        put_cur(id, &v, 4);
+    }
     if (side_effect && id == PLAT_PROP_PICTURE_STYLE) {     /* Canon "helpfully" changes another style when the style changes */
         int w[6] = { 3, 3, 3, 3, (int)0xDEADBEEF, (int)0xDEADBEEF };
         put_cur(PLAT_PROP_PICSET_STD, w, 24);
@@ -82,11 +87,25 @@ static const struct pg_env env = { e_safe, e_busy, plat_prop_read, e_req, e_slee
 int plat_prop_set(unsigned id, const void *b, unsigned len) { return pg_set(&env, id, b, len); }
 int plat_prop_busy(void) { return e_safe() ? PLAT_PS_SAFE : e_busy(); }
 void plat_sleep(int ms) { (void)ms; }
+int plat_prop_get(unsigned id, int *v)
+{
+    CHECK_EQ(id, PLAT_PROP_SHOOTING_MODE);
+    if (mode_dial < 0) return -1;
+    *v = mode_dial;
+    return 0;
+}
+static int ec_requests(void)
+{
+    int n = 0;
+    for (int i = 0; i < requests && i < 64; i++) n += req_ids[i] == PLAT_PROP_AE_COMP;
+    return n;
+}
 
 /* The user's camera before we touch it. */
 static void camera(void)
 {
-    nstore = busy_code = requests = ignore_id = side_effect = 0;
+    nstore = busy_code = requests = ignore_id = side_effect = sext_ec = fail_atomic = 0;
+    mode_dial = 2;                                                       /* Av */
     memset(store, 0, sizeof store);
     for (unsigned i = 0; i < 6; i++) {
         int w[6] = { (int)i - 2, 2 + (int)i, 1 - (int)i, (int)i % 3, (int)0xDEADBEEF, (int)0xDEADBEEF };
@@ -96,6 +115,7 @@ static void camera(void)
     set_int(PLAT_PROP_WB_MODE_LV, 2); set_int(PLAT_PROP_WB_MODE_PH, 2);
     set_int(PLAT_PROP_WB_KELVIN_LV, 5600); set_int(PLAT_PROP_WB_KELVIN_PH, 5200);
     set_int(PLAT_PROP_WBS_BA, 1); set_int(PLAT_PROP_WBS_GM, 0xFD);   /* -3 as Canon reports it: low byte, rest zero */
+    set_int(PLAT_PROP_AE_COMP, 8);                                      /* the user shoots at +1 stop */
 }
 
 static void card(void)
@@ -363,6 +383,245 @@ static void a_full_card_of_recipes_is_capped(void)
     CHECK(tf_rcp_count() > 8);
 }
 
+/* --- exposure compensation (ec=) --- */
+
+/* ZEC.RCP sorts last: row 4 */
+static const struct tf_recipe *ec_recipe(const char *ec)
+{
+    char t[96];
+    snprintf(t, sizeof t, "name=EC test\nbase=portrait contrast=-1\nec=%s\n", ec);
+    put_file(TF_APP_DIR "/RECIPES/ZEC.RCP", t);
+    tf_rcp_refresh();
+    const struct tf_recipe *r = tf_rcp_get(4);
+    CHECK(r && r->valid && !strcmp(r->file, "ZEC.RCP"));
+    return r;
+}
+static void drop(unsigned id) { for (int i = 0; i < nstore; i++) if (store[i].id == id) store[i].have = 0; }
+static int orig_has_ec(void)
+{
+    int i = fidx(TF_APP_DIR "/ORIG.CFG");
+    return i >= 0 && strstr(fs[i].data, "P 80000008 4 ") != NULL;
+}
+
+static void ec_is_set_switched_back_and_restored(void)
+{
+    boot();
+    struct tf_snap before = snap();
+    CHECK_EQ(before.n, 14u);
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+2/3")), TF_RCP_OK);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 5);                        /* 2/3 stop = 5/8 */
+    CHECK(orig_has_ec());
+    CHECK(logged("rcp verified: all 14 settings"));
+    CHECK_EQ(tf_rcp_apply(ec_recipe("-1/3")), TF_RCP_OK);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 0xFD);                     /* -3/8 in the low-byte form */
+    CHECK_EQ(tf_rcp_apply(tf_rcp_get(2)), TF_RCP_OK);                   /* B&W has no ec=: back to the user's +1 */
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 8);
+    CHECK_EQ(tf_rcp_apply(ec_recipe("-2")), TF_RCP_OK);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 0xF0);
+    tf_rcp_pick(0);
+    CHECK(!strcmp(tf_rcp_status(), "Stock settings restored"));
+    struct tf_snap after = snap();
+    CHECK(same(&before, &after));
+    CHECK(fidx(TF_APP_DIR "/ORIG.CFG") < 0);
+    requests = 0;
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+1")), TF_RCP_OK);                 /* the user's own +1: nothing to write for EC */
+    CHECK_EQ(ec_requests(), 0);
+}
+
+static void ec_in_canons_sign_extended_form_still_verifies(void)
+{
+    boot();
+    sext_ec = 1;
+    set_int(PLAT_PROP_AE_COMP, -5);                                     /* the user at -2/3, Canon's bytes FB FF FF FF */
+    struct tf_snap before = snap();
+    CHECK_EQ(tf_rcp_apply(ec_recipe("-1/3")), TF_RCP_OK);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), -3);
+    CHECK_EQ(tf_rcp_apply(ec_recipe("-2/3")), TF_RCP_OK);
+    CHECK_EQ(ec_requests(), 2);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), -5);
+    CHECK_EQ(tf_rcp_apply(ec_recipe("-2/3")), TF_RCP_OK);              /* Canon already holds it, sign-extended: not written */
+    CHECK_EQ(ec_requests(), 2);
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);
+    struct tf_snap after = snap();
+    CHECK(same(&before, &after));
+}
+
+static void ec_safe_and_busy_write_nothing(void)
+{
+    boot();
+    const struct tf_recipe *r = ec_recipe("+1/3");
+    safe_file = 1;
+    CHECK_EQ(tf_rcp_apply(r), TF_RCP_SAFE);
+    tf_rcp_pick(4); CHECK(strstr(tf_rcp_status(), "SAFE") != NULL);
+    safe_file = 0; busy_code = PLAT_PS_BUSY;
+    CHECK_EQ(tf_rcp_apply(r), TF_RCP_BUSY);
+    CHECK_EQ(requests, 0); CHECK_EQ(atomic_writes, 0);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 8);
+}
+
+/* An ORIG.CFG from the build before ec=: thirteen settings, no exposure compensation. */
+static void put_old_orig(void)
+{
+    struct tf_snap o = snap();
+    o.n = 13;                                                            /* drop EC, the last managed setting */
+    static char b[TF_CFG_MAX];
+    int n = tf_orig_encode(&o, b, sizeof b);
+    CHECK(n > 0);
+    b[n] = 0;
+    put_file(TF_APP_DIR "/ORIG.CFG", b);
+    put_file(TF_APP_DIR "/STATE.CFG", "");
+    tf_rcp_init();
+}
+
+static void ec_old_orig_gets_the_current_value_added(void)
+{
+    boot();
+    set_int(PLAT_PROP_AE_COMP, 0xFB);                                   /* the user at -2/3 */
+    struct tf_snap user = snap();
+    put_old_orig();
+    struct tf_snap old;
+    int oi = fidx(TF_APP_DIR "/ORIG.CFG");
+    CHECK_EQ(tf_orig_decode(fs[oi].data, (unsigned)fs[oi].len, &old), 0);
+    CHECK(logged("orig=yes (no exposure comp.)"));
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+2/3")), TF_RCP_OK);
+    CHECK(logged("ORIG.CFG had no exposure comp.: added"));
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 5);
+    struct tf_snap now;                                                   /* the old thirteen, unchanged, plus EC */
+    oi = fidx(TF_APP_DIR "/ORIG.CFG");
+    CHECK_EQ(tf_orig_decode(fs[oi].data, (unsigned)fs[oi].len, &now), 0);
+    CHECK_EQ(now.n, 14u);
+    for (unsigned i = 0; i < 13; i++)
+        CHECK(now.p[i].id == old.p[i].id && now.p[i].len == old.p[i].len && !memcmp(now.p[i].data, old.p[i].data, old.p[i].len));
+    CHECK(now.p[13].id == PLAT_PROP_AE_COMP && now.p[13].data[0] == 0xFB);
+    tf_rcp_init();                                                        /* survives a reboot */
+    CHECK(logged("orig=yes state=ZEC.RCP"));
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);
+    struct tf_snap after = snap();
+    CHECK(same(&user, &after));
+}
+
+static void ec_old_orig_that_cannot_be_extended_skips_ec(void)
+{
+    boot();
+    put_old_orig();
+    int oi = fidx(TF_APP_DIR "/ORIG.CFG");
+    char keep[4200]; int klen = fs[oi].len; memcpy(keep, fs[oi].data, (size_t)klen);
+    ec_recipe("+1/3");
+    fail_atomic = 1;                                                     /* the card refuses the new ORIG.CFG */
+    tf_rcp_pick(4);
+    CHECK(strstr(tf_rcp_status(), "Applied, except exposure comp.: EC test") != NULL);
+    CHECK(logged("ORIG.CFG unchanged"));
+    CHECK(logged("exposure comp. NOT set: ORIG.CFG has no original value"));
+    CHECK_EQ(ec_requests(), 0);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 8);
+    CHECK_EQ(get_word(PLAT_PROP_PICTURE_STYLE, 0), 0x82);                /* the rest of the recipe is applied */
+    CHECK(fs[oi].len == klen && !memcmp(fs[oi].data, keep, (size_t)klen));
+    fail_atomic = 0;
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);                               /* EC was never ours: Stock is complete */
+    CHECK(logged("exposure comp. left alone: ORIG.CFG has no original value"));
+    CHECK_EQ(ec_requests(), 0);
+
+    boot();                                                              /* old ORIG.CFG, Canon has not sent EC */
+    put_old_orig();
+    drop(PLAT_PROP_AE_COMP);
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+1")), TF_RCP_PARTIAL);
+    CHECK(logged("NOT set: Canon has not delivered it"));
+    CHECK(!orig_has_ec());
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);
+}
+
+static void ec_refused_when_canons_length_differs(void)
+{
+    boot();
+    unsigned char two[2] = { 8, 0 };
+    put_cur(PLAT_PROP_AE_COMP, two, 2);
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+1/3")), TF_RCP_PARTIAL);
+    CHECK(logged("NOT set: Canon's length is not 4"));
+    CHECK_EQ(ec_requests(), 0);
+    CHECK_EQ(plat_prop_set(PLAT_PROP_AE_COMP, (int[]){ 3 }, 4), PLAT_PS_LEN);   /* and the guard itself refuses */
+    CHECK_EQ(ec_requests(), 0);
+    CHECK_EQ(get_word(PLAT_PROP_PICTURE_STYLE, 0), 0x82);
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);                              /* ORIG.CFG holds EC as 2 bytes: left alone */
+}
+
+static void ec_only_on_p_tv_av_and_stock_finishes_later(void)
+{
+    int modes[] = { 3 /* M */, 9 /* Full Auto */, 20, -1 /* not delivered */ };
+    for (unsigned k = 0; k < 4; k++) {
+        boot();
+        mode_dial = modes[k];
+        CHECK_EQ(tf_rcp_apply(ec_recipe("+1/3")), TF_RCP_PARTIAL);
+        CHECK_EQ(ec_requests(), 0);
+        CHECK(logged("NOT set: mode dial not on P, Tv or Av"));
+    }
+    for (int m = 0; m <= 2; m++) {
+        boot();
+        mode_dial = m;
+        CHECK_EQ(tf_rcp_apply(ec_recipe("+1/3")), TF_RCP_OK);
+        CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 3);
+    }
+    /* applied in Av, then the dial goes to M and the user picks Stock: everything else back, ORIG.CFG kept */
+    boot();
+    struct tf_snap before = snap();
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+5/3")), TF_RCP_OK);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 13);
+    mode_dial = 3;
+    tf_rcp_pick(0);
+    CHECK(strstr(tf_rcp_status(), "Stock restored, except exposure comp.") != NULL);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 13);
+    CHECK_EQ(get_word(PLAT_PROP_PICTURE_STYLE, 0), 0x83);
+    CHECK(fidx(TF_APP_DIR "/ORIG.CFG") >= 0);
+    CHECK(!strcmp(tf_rcp_active(), ""));
+    mode_dial = 0;
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);
+    struct tf_snap after = snap();
+    CHECK(same(&before, &after));
+    CHECK(fidx(TF_APP_DIR "/ORIG.CFG") < 0);
+    /* a recipe without ec= in M after one with: the old EC cannot be undone, so it says so */
+    boot();
+    CHECK_EQ(tf_rcp_apply(ec_recipe("-1")), TF_RCP_OK);
+    mode_dial = 3;
+    CHECK_EQ(tf_rcp_apply(tf_rcp_get(3)), TF_RCP_PARTIAL);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 0xF8);
+}
+
+static void ec_not_delivered_on_a_fresh_card(void)
+{
+    boot();
+    drop(PLAT_PROP_AE_COMP);
+    CHECK_EQ(tf_rcp_apply(tf_rcp_get(3)), TF_RCP_OK);                   /* no ec=: nothing missed */
+    CHECK(!orig_has_ec());
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+2/3")), TF_RCP_PARTIAL);
+    CHECK_EQ(ec_requests(), 0);
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);
+}
+
+static void ec_half_stop_camera_takes_only_whole_stops(void)
+{
+    boot();
+    set_int(PLAT_PROP_AE_COMP, 4);                                      /* +1/2: C.Fn set to half stops */
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+1/3")), TF_RCP_PARTIAL);
+    CHECK(logged("1/2-stop"));
+    CHECK_EQ(ec_requests(), 0);
+    CHECK_EQ(tf_rcp_apply(ec_recipe("+1")), TF_RCP_OK);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 8);
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);
+    CHECK_EQ(get_word(PLAT_PROP_AE_COMP, 0), 4);
+}
+
+static void ec_readback_failure_stops_and_stock_restores(void)
+{
+    boot();
+    struct tf_snap before = snap();
+    ignore_id = PLAT_PROP_AE_COMP;
+    CHECK_EQ(tf_rcp_apply(ec_recipe("-1/3")), TF_RCP_WRITE);
+    CHECK_EQ(tf_rcp_last_ps(), PLAT_PS_READBACK);
+    ignore_id = 0;
+    CHECK_EQ(tf_rcp_restore(), TF_RCP_OK);
+    struct tf_snap after = snap();
+    CHECK(same(&before, &after));
+}
+
 int main(void)
 {
     RUN(lists_recipes_in_order_and_flags_invalid_ones);
@@ -379,5 +638,15 @@ int main(void)
     RUN(init_reads_state_and_a_leftover_orig);
     RUN(pick_sets_a_status_line);
     RUN(a_full_card_of_recipes_is_capped);
+    RUN(ec_is_set_switched_back_and_restored);
+    RUN(ec_in_canons_sign_extended_form_still_verifies);
+    RUN(ec_safe_and_busy_write_nothing);
+    RUN(ec_old_orig_gets_the_current_value_added);
+    RUN(ec_old_orig_that_cannot_be_extended_skips_ec);
+    RUN(ec_refused_when_canons_length_differs);
+    RUN(ec_only_on_p_tv_av_and_stock_finishes_later);
+    RUN(ec_not_delivered_on_a_fresh_card);
+    RUN(ec_half_stop_camera_takes_only_whole_stops);
+    RUN(ec_readback_failure_stops_and_stock_restores);
     return TEST_RESULT;
 }

@@ -14,7 +14,7 @@
 
 #define PG_MAX_LEN 0x20     /* longest value we hold (the 600D's picture style settings are 0x18) */
 
-enum pg_kind { PG_STYLE = 1, PG_PICSET, PG_WBMODE, PG_KELVIN, PG_WBS };
+enum pg_kind { PG_STYLE = 1, PG_PICSET, PG_WBMODE, PG_KELVIN, PG_WBS, PG_EC };
 
 struct pg_entry {
     unsigned id;

@@ -4,3 +4,4 @@ name=Tri-X 400
 hint=Backlit leaves, texture, portraits
 base=monochrome contrast=4 sharpness=5
 wb=daylight wbs_ba=6 wbs_gm=5
+ec=0   ; exposure compensation, set when picked (P, Tv or Av)
