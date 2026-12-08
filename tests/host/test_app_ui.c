@@ -252,7 +252,7 @@ static void arrows_are_consumed_only_while_open_and_move_the_row(void)
 static void the_darkroom_rows_follow_the_recipes_and_do_not_block(void)
 {
     reset();
-    fake_dark = (struct tf_dark_status){ TF_DS_WAITING, 'A', 0, 3, 1, 3, 0, "", "Canon busy", 0 };
+    fake_dark = (struct tf_dark_status){ TF_DS_WAITING, 'A', 0, 3, 1, 3, 0, "", "Canon busy", 0, 0 };
     dark_forces = dark_toggles = 0; dark_last_force = -1;
     button_cb(TRASH); tick();
     int picks = rcp_picks;
@@ -274,7 +274,7 @@ static void the_darkroom_rows_follow_the_recipes_and_do_not_block(void)
     CHECK_EQ(sel, 4);
     /* nothing waiting: "Develop now" does nothing */
     reset();
-    fake_dark = (struct tf_dark_status){ TF_DS_IDLE, 'A', 0, 0, 1, 0, 0, "", "", 0 };
+    fake_dark = (struct tf_dark_status){ TF_DS_IDLE, 'A', 0, 0, 1, 0, 0, "", "", 0, 0 };
     dark_forces = 0;
     button_cb(TRASH); tick();
     for (int i = 0; i < 3; i++) button_cb(PLAT_BTN_DOWN);

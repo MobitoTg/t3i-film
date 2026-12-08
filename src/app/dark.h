@@ -30,6 +30,7 @@ struct tf_dark_status {
     unsigned percent;           /* pass 2 progress of the current photo */
     char name[13];              /* IMG_9840.JPG while developing */
     char why[32];               /* the reason Canon counts as busy, or the guard that holds the queue */
+    int held;                   /* Stop was pressed: nothing develops until "Develop now" or the next power-on (live, not saved) */
     int stopping;               /* Stop was pressed while a photo is developing: it finishes, then the worker waits (live) */
 };
 

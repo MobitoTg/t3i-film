@@ -50,6 +50,7 @@ static char *qbuf;
 static volatile unsigned in_seq;        /* user keys (written by Canon's gui task) */
 static unsigned in_seen, in_ms;
 static volatile int force_flag;
+static volatile int held;               /* Stop pressed (either mode): hold the queue until Develop now or power-on; never saved */
 static volatile int stopping;           /* Stop pressed while a photo runs in Manual: it finishes, nothing starts after it */
 static volatile char mode_want;         /* the menu's requested mode, until the worker has applied it */
 static char cur_name[13];
@@ -58,6 +59,7 @@ static int off, first_enable, dirty, scan_due;
 static const char *dirty_why = "";
 static unsigned job_seq, job0_since, boot_until, hold_until, retry_at;
 static unsigned prev_free_kb;           /* Canon's last free-space figure in KB, for the delta in the log */
+static unsigned own_total_kb;           /* KB we wrote since boot: Canon's in-session free-space figure never includes them */
 static unsigned own_kb;                 /* KB we wrote since the last FREE_SPACE delivery (see guard_check) */
 static int pausing, in_dev;
 static unsigned pause_t0, ok_t, yield_t;
@@ -167,6 +169,7 @@ void tf_dark_status_get(struct tf_dark_status *out)
     }
     /* The menu must show a press at once, not when the worker next publishes (a develop runs about 28 s between steps). */
     out->forced = force_flag;
+    out->held = held;
     out->stopping = stopping;
     if (mode_want && out->mode)
         out->mode = mode_want;
@@ -199,12 +202,13 @@ void tf_dark_menu_develop(void)
 {
     if (stopping) {                     /* a second SET while stopping: harmless */
         act_post(ACT_IGNORED, 0);
-    } else if (force_flag) {
+    } else if (force_flag || in_dev) {  /* Stop always stops, in either mode: the photo running finishes, then the queue holds */
         force_flag = 0;
-        int running = in_dev;
-        stopping = running && q && q->mode == 'M';   /* in Auto the worker simply carries on by itself */
-        act_post(ACT_STOP, running ? (stopping ? 2 : 1) : 0);
+        held = 1;
+        stopping = in_dev;
+        act_post(ACT_STOP, in_dev);
     } else if (q && q->n) {
+        held = 0;
         force_flag = 1;
         act_post(ACT_NOW, (int)q->n);
     } else
@@ -299,15 +303,12 @@ static void act_poll(void)
             break;
         case ACT_STOP:
             p = tf_put_str(p, "stop requested, ");
-            if (arg == 2) {
+            if (arg) {
                 p = tf_put_str(p, "finishing ");
-                tf_put_str(p, cur_name);
-            } else if (arg == 1) {
-                p = tf_put_str(p, "Auto mode: override dropped, worker carries on (");
                 p = tf_put_str(p, cur_name);
-                tf_put_str(p, " running)");
             } else
-                tf_put_str(p, "nothing running");
+                p = tf_put_str(p, "nothing running");
+            tf_put_str(p, ", held until Develop now or power-on");
             break;
         case ACT_IGNORED:
             tf_put_str(p, "SET ignored: already stopping");
@@ -414,7 +415,7 @@ static int guard_check(const struct dq_job *j, const char **why)
     if (have_fc && have_cs && cs >= 1024 && fc >= 0) {
         /* free KB = clusters x (cluster bytes / 1024): bytes would overflow 32 bits (880532 x 32768) */
         unsigned free_kb = (unsigned)fc * ((unsigned)cs >> 10);
-        unsigned avail = free_kb > own_kb ? free_kb - own_kb : 0;
+        unsigned avail = free_kb > own_total_kb ? free_kb - own_total_kb : 0;
         unsigned src_kb = (j->size + 1023u) >> 10;
         unsigned need = GUARD_FREE_KB + (src_kb * 16u + 9u) / 10u;      /* the floor plus 1.6 x the source */
         if (avail < need) {
@@ -563,7 +564,8 @@ int tf_dark_boot(void)
 {
     off = first_enable = dirty = pausing = in_dev = 0;
     scan_due = 1;
-    hold_until = retry_at = own_kb = run_done = 0;
+    hold_until = retry_at = own_kb = own_total_kb = run_done = 0;
+    held = 0;
     guard_code = G_OK;
     batt_logged = 0;
     rw_max_us = 0;
@@ -705,6 +707,7 @@ static void develop_one(void)
             cs = c;
         unsigned est = size + size / 2 + size / 10;     /* 1.6 x: more than any output seen */
         own_kb += ((est + cs - 1) / cs) * (cs >> 10);
+        own_total_kb += ((est + cs - 1) / cs) * (cs >> 10);
         p = tf_put_str(b, "developed ");
         p = tf_put_str(p, sn);
         lq_push(b);
@@ -751,7 +754,7 @@ static void develop_one(void)
         stopping = 0;
         char sb[48], *sp = tf_put_str(sb, "menu: stop completed, ");
         sp = put_u(sp, q->n);
-        tf_put_str(sp, " waiting");
+        tf_put_str(sp, " waiting, held");
         lq_push(sb);
     }
 }
@@ -787,6 +790,8 @@ int tf_dark_step(void)
             mark_dirty("mode");
         }
     }
+    if (held && q->n == 0)
+        held = 0;                       /* nothing left to hold */
     if (stopping && !in_dev) {
         stopping = 0;                   /* nothing is running: nothing to wait for */
         lq_push("menu: stop completed");
@@ -797,7 +802,7 @@ int tf_dark_step(void)
     else if (now < boot_until)
         code = TF_DS_START;
     else if (q->n) {
-        code = (q->mode == 'A' || force_flag) ? TF_DS_WAITING : TF_DS_MANUAL;
+        code = (q->mode == 'A' || force_flag) && !held ? TF_DS_WAITING : TF_DS_MANUAL;
         if (guard_code != G_OK)
             code = guard_code == G_CARD ? TF_DS_PAUSED_CARD : TF_DS_PAUSED_BATT;
     }
@@ -822,7 +827,7 @@ int tf_dark_step(void)
         return do_scan() == 0 ? 1 : did;
     if (q->n == 0)
         return did;
-    if (q->mode != 'A' && !force_flag)
+    if (held || (q->mode != 'A' && !force_flag))
         return did;
     develop_one();
     return 1;

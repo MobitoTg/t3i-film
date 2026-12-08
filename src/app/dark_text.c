@@ -57,6 +57,12 @@ void tf_dark_status_line(const struct tf_dark_status *s, char *out, unsigned max
         p = tf_put_str(p, s->why);
         break;
     case TF_DS_MANUAL:
+        if (s->held) {
+            p = tf_put_str(p, "Darkroom: stopped, ");
+            p = num(p, s->waiting);
+            p = tf_put_str(p, " waiting");
+            break;
+        }
         p = tf_put_str(p, "Darkroom: Manual, ");
         p = num(p, s->waiting);
         p = tf_put_str(p, " waiting");
@@ -87,7 +93,7 @@ void tf_dark_row_develop(const struct tf_dark_status *s, char *out, unsigned max
     char b[48], *p = tf_put_str(b, "  ");
     if (s->stopping)
         tf_put_str(p, "Stopping... (finishing this photo)");
-    else if (s->forced)
+    else if (s->forced || s->code == TF_DS_DEVELOP)
         tf_put_str(p, "Stop developing");
     else {
         p = tf_put_str(p, "Develop now (");
@@ -122,6 +128,9 @@ int tf_dark_overlay_line(const struct tf_dark_status *s, int *seen, char *out, u
         p = tf_put_str(p, " (");
         p = num(p, s->percent);
         tf_put_str(p, "%)");
+    } else if (s->held && s->waiting > 0 && s->code == TF_DS_MANUAL) {
+        p = num(tf_put_str(p, "Darkroom: stopped, "), s->waiting);
+        tf_put_str(p, " waiting");
     } else if (s->waiting > 0 && s->code != TF_DS_START && s->code != TF_DS_OFF_MEM) {
         p = num(tf_put_str(p, "Darkroom: "), s->waiting);
         tf_put_str(p, " waiting");

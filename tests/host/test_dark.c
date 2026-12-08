@@ -807,6 +807,29 @@ static void stop_shows_at_once_finishes_the_photo_and_logs_every_action(void)
     CHECK(logged("menu: mode -> Auto") && logged("menu: mode -> Manual"));
 }
 
+static void stop_in_auto_finishes_the_photo_then_holds_until_develop_now(void)
+{
+    world();
+    add_photo(1); add_photo(2); add_photo(3); put_initial_queue();
+    tf_dark_boot();
+    stop_seen = stop_text_ok = 0;
+    read_calls = 0; read_script_at = 4; read_script_kind = 4;  /* mode stays Auto: Stop (twice) inside the first photo */
+    for (int i = 0; i < 400; i++) { tf_dark_step(); plat_sleep(250); }
+    CHECK(stop_seen && stop_text_ok);
+    CHECK_EQ(q->mode, 'A');
+    CHECK_EQ(q->n, 2);                                         /* one photo finished, then nothing, though Auto */
+    struct tf_dark_status s; tf_dark_status_get(&s);
+    CHECK(s.held && !s.stopping);
+    char l[96]; tf_dark_status_line(&s, l, sizeof l); CHECK(!strcmp(l, "Darkroom: stopped, 2 waiting"));
+    tf_dark_row_develop(&s, l, sizeof l); CHECK(!strcmp(l, "  Develop now (2 waiting)"));
+    CHECK(logged("menu: stop completed, 2 waiting, held"));
+    tf_dark_menu_develop();                                    /* Develop now releases the hold */
+    for (int i = 0; i < 400; i++) { tf_dark_step(); plat_sleep(250); }
+    CHECK_EQ(q->n, 0);
+    tf_dark_status_get(&s);
+    CHECK(!s.held && !s.forced);
+}
+
 static void a_stop_in_auto_only_drops_the_override_and_nothing_running_is_logged(void)
 {
     world();
@@ -904,7 +927,10 @@ static void our_own_writes_count_until_canon_reports_free_space_again(void)
     CHECK(own_kb > 0);
     struct tf_dark_status s; tf_dark_status_get(&s);
     CHECK_EQ(s.code, TF_DS_PAUSED_CARD);
-    setp(PLAT_PROP_FREE_SPACE, 880000);                       /* a delivery is the new base */
+    setp(PLAT_PROP_FREE_SPACE, (int)(need1 / 32 + 1));        /* Canon re-delivers a figure that ignores our writes */
+    for (int i = 0; i < 40; i++) { tf_dark_step(); plat_sleep(250); }
+    CHECK(find(out_path(2)) < 0 && own_total_kb > 0);         /* still held back: the total is never reset */
+    setp(PLAT_PROP_FREE_SPACE, 880000);                       /* plenty of room */
     run_until(settled, 3000);
     CHECK(find(out_path(2)) >= 0 && find(out_path(3)) >= 0);
     CHECK(logged("own writes since the last free-space delivery"));
@@ -1105,6 +1131,7 @@ int main(void)
     RUN(the_scan_stops_early_when_canon_gets_busy);
     RUN(manual_mode_queues_but_develops_only_when_forced);
     RUN(stop_shows_at_once_finishes_the_photo_and_logs_every_action);
+    RUN(stop_in_auto_finishes_the_photo_then_holds_until_develop_now);
     RUN(a_stop_in_auto_only_drops_the_override_and_nothing_running_is_logged);
     RUN(forced_runs_inside_the_quiet_window_but_not_in_live_view);
     RUN(the_card_guard_holds_the_queue_and_never_the_other_way);

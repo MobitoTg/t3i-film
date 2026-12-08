@@ -49,7 +49,10 @@ static void the_rows_follow_the_state(void)
     s.stopping = 1; tf_dark_row_develop(&s, r, sizeof r); CHECK(!strcmp(r, "  Stopping... (finishing this photo)"));
     s = st(TF_DS_DEVELOP, 3, 1, 3, 40, "IMG_9840.JPG", "", 0, 'M'); s.stopping = 1;
     char l[96]; tf_dark_status_line(&s, l, sizeof l); CHECK(!strcmp(l, "Stopping: finishing IMG_9840 (40%)"));
-    int seen = 0; tf_dark_overlay_line(&s, &seen, l, sizeof l); CHECK(!strcmp(l, "Stopping after this photo (40%)"));
+    s.stopping = 0; s.held = 1; s.code = TF_DS_MANUAL; s.waiting = 4;
+    tf_dark_status_line(&s, l, sizeof l); CHECK(!strcmp(l, "Darkroom: stopped, 4 waiting"));
+    int seen = 0; tf_dark_overlay_line(&s, &seen, l, sizeof l); CHECK(!strcmp(l, "Darkroom: stopped, 4 waiting"));
+    s.stopping = 1; s.held = 0; s.code = TF_DS_DEVELOP; tf_dark_overlay_line(&s, &seen, l, sizeof l); CHECK(!strcmp(l, "Stopping after this photo (40%)"));
 }
 
 static void the_overlay_counter_shows_only_while_there_is_something_to_say(void)
