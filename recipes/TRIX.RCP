@@ -1,3 +1,3 @@
 ; Kodak Tri-X 400 look: contrasty black and white.
 name=Tri-X 400
-base=monochrome contrast=3 sharpness=4
+base=monochrome contrast=4 sharpness=5
