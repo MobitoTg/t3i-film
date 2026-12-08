@@ -56,7 +56,7 @@ static void play_and_menu_abort_at_once(void)
 
 static void a_screen_not_on_the_table_aborts(void)
 {
-    int odd[] = { 3, 7, 0x0A, 0x11, 0x1E, 0x20, 0x21, 0x23, 0x44, 0x7F, 255, -1 };
+    int odd[] = { 3, 7, 0x0A, 0x11, 0x1E, 0x20, 0x21, 0x44, 0x7F, 255, -1 };
     for (unsigned i = 0; i < sizeof odd / sizeof odd[0]; i++) {
         struct tf_dark_snap s = idle();
         s.gui_mode = odd[i];
@@ -107,7 +107,13 @@ static void review_q_and_dialogs_pause_not_abort(void)
     s = idle(); s.gui_mode = 0x10; EXPECT(s, TF_DARK_PAUSE);  /* mode alone: without 0x10 on the table every shot would abort */
     s = idle(); s.gui_state = 12; EXPECT(s, TF_DARK_PAUSE);
     s = idle(); s.gui_state = 9; s.gui_mode = 0x1F; EXPECT(s, TF_DARK_PAUSE);
-    int dialogs[] = { 4, 5, 6, 8, 9, 0x1F, 0x22 };
+    /* seen on the body, M5 S3/S4 visit: 9/0x23, 10/0x2B, 10/0x26 aborted two develops */
+    s = idle(); s.gui_state = 9;  s.gui_mode = 0x23; EXPECT(s, TF_DARK_PAUSE);
+    s = idle(); s.gui_state = 10; s.gui_mode = 0x2B; EXPECT(s, TF_DARK_PAUSE);
+    s = idle(); s.gui_state = 10; s.gui_mode = 0x26; EXPECT(s, TF_DARK_PAUSE);
+    s = idle(); s.gui_state = 10; s.gui_mode = 0x55; EXPECT(s, TF_DARK_PAUSE);   /* a dialog state wins over an unlisted mode */
+    s = idle(); s.gui_state = 9;  s.gui_mode = 0x2B; s.paused_ms = 30001; EXPECT(s, TF_DARK_ABORT);
+    int dialogs[] = { 4, 5, 6, 8, 9, 0x1F, 0x22, 0x23, 0x26, 0x2B };
     for (unsigned i = 0; i < sizeof dialogs / sizeof dialogs[0]; i++) {
         s = idle(); s.gui_mode = dialogs[i];
         EXPECT(s, TF_DARK_PAUSE);
@@ -145,7 +151,8 @@ static int expected(const struct tf_dark_snap *s)
     if (!s->known) return s->paused_ms > 30000 ? TF_DARK_ABORT : TF_DARK_PAUSE;
     int play_menu = s->gui_mode == 1 || s->gui_mode == 2 || s->gui_state == 1 || s->gui_state == 2;
     int table = s->gui_mode == 0 || s->gui_mode == 4 || s->gui_mode == 5 || s->gui_mode == 6 || s->gui_mode == 8 ||
-                s->gui_mode == 9 || s->gui_mode == 0x10 || s->gui_mode == 0x1F || s->gui_mode == 0x22;
+                s->gui_mode == 9 || s->gui_mode == 0x10 || s->gui_mode == 0x1F || s->gui_mode == 0x22 ||
+                s->gui_mode == 0x23 || s->gui_mode == 0x26 || s->gui_mode == 0x2B || s->gui_state == 9 || s->gui_state == 10;
     if (play_menu || !table) return TF_DARK_ABORT;
     int busy = s->rec || s->movie_mode || s->lv || s->job || s->half || s->gui_state != 0 || s->gui_mode != 0 ||
                (s->ms_since_input < 2000 && !s->forced);
@@ -155,8 +162,8 @@ static int expected(const struct tf_dark_snap *s)
 
 static void the_whole_input_space_agrees_with_the_table(void)
 {
-    static const int states[] = { 0, 1, 2, 3, 5, 9, 12 };
-    static const int modes[] = { 0, 1, 2, 4, 6, 7, 0x10, 0x1F, 0x22, 0x44 };
+    static const int states[] = { 0, 1, 2, 3, 5, 9, 10, 12 };
+    static const int modes[] = { 0, 1, 2, 4, 6, 7, 0x10, 0x1F, 0x22, 0x2B, 0x44 };
     static const int jobs[] = { 0, 0x0B };
     static const int recs[] = { 0, 2 };
     static const unsigned inputs[] = { 0, 1999, 2000, 60000 };

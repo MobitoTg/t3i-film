@@ -50,10 +50,14 @@ static char *qbuf;
 static volatile unsigned in_seq;        /* user keys (written by Canon's gui task) */
 static unsigned in_seen, in_ms;
 static volatile int force_flag;
+static volatile int stopping;           /* Stop pressed while a photo runs in Manual: it finishes, nothing starts after it */
+static volatile char mode_want;         /* the menu's requested mode, until the worker has applied it */
+static char cur_name[13];
 
 static int off, first_enable, dirty, scan_due;
 static const char *dirty_why = "";
 static unsigned job_seq, job0_since, boot_until, hold_until, retry_at;
+static unsigned prev_free_kb;           /* Canon's last free-space figure in KB, for the delta in the log */
 static unsigned own_kb;                 /* KB we wrote since the last FREE_SPACE delivery (see guard_check) */
 static int pausing, in_dev;
 static unsigned pause_t0, ok_t, yield_t;
@@ -159,13 +163,54 @@ void tf_dark_status_get(struct tf_dark_status *out)
             continue;
         *out = st;
         if (st_seq == s0)
-            return;
+            break;
     }
+    /* The menu must show a press at once, not when the worker next publishes (a develop runs about 28 s between steps). */
+    out->forced = force_flag;
+    out->stopping = stopping;
+    if (mode_want && out->mode)
+        out->mode = mode_want;
 }
 
 void tf_dark_input(void) { in_seq++; }
-static volatile int mode_req;
-void tf_dark_mode_toggle(void) { mode_req = 1; }
+/* Menu actions: posted by tf_ui, logged by the worker (the log ring has one producer; the time is the worker's clock a few
+ * ms later). Ring of 8; a full ring drops the newest. */
+enum { ACT_MODE = 1, ACT_NOW, ACT_STOP, ACT_IGNORED, ACT_NOTHING };
+static volatile unsigned act_head, act_tail;
+static volatile int act_code[8], act_arg[8];
+static void act_post(int code, int arg)
+{
+    unsigned h = act_head;
+    if (h - act_tail >= 8)
+        return;
+    act_code[h % 8] = code;
+    act_arg[h % 8] = arg;
+    act_head = h + 1;
+}
+
+void tf_dark_mode_toggle(void)
+{
+    char cur = mode_want ? mode_want : q ? q->mode : 'A';
+    mode_want = cur == 'M' ? 'A' : 'M';
+    act_post(ACT_MODE, mode_want);
+}
+
+void tf_dark_menu_develop(void)
+{
+    if (stopping) {                     /* a second SET while stopping: harmless */
+        act_post(ACT_IGNORED, 0);
+    } else if (force_flag) {
+        force_flag = 0;
+        int running = in_dev;
+        stopping = running && q && q->mode == 'M';   /* in Auto the worker simply carries on by itself */
+        act_post(ACT_STOP, running ? (stopping ? 2 : 1) : 0);
+    } else if (q && q->n) {
+        force_flag = 1;
+        act_post(ACT_NOW, (int)q->n);
+    } else
+        act_post(ACT_NOTHING, 0);
+}
+
 void tf_dark_force(int on) { force_flag = on != 0; }
 int tf_dark_forced(void) { return force_flag; }
 
@@ -193,12 +238,24 @@ static void poll_props(void)
         int v = 0;
         int have = plat_prop_get(gp[i].id, &v) == 0;
         if (gp[i].id == PLAT_PROP_FREE_SPACE) {
-            /* A delivery is the new base: what we wrote since the last one is either in it or not, and the next lines tell. */
-            char b[100], *p = tf_put_str(b, "own writes since the last free-space delivery: ");
+            /* A delivery is the new base: what we wrote since the last one is either in it or not. Always logged, with how far
+             * Canon's figure moved, so the log alone says whether our writes are in it (a shot costs about 8 MB; our output
+             * about 7 MB each). */
+            int cs = 0;
+            unsigned kb = have && plat_prop_get(PLAT_PROP_CLUSTER_SIZE, &cs) == 0 && cs >= 1024 ? (unsigned)v * ((unsigned)cs >> 10) : 0;
+            char b[120], *p = tf_put_str(b, "own writes since the last free-space delivery: ");
             p = put_u(p, own_kb);
-            tf_put_str(p, " KB");
-            if (own_kb)
+            p = tf_put_str(p, " KB, Canon's figure ");
+            if (kb && prev_free_kb) {
+                p = tf_put_str(p, kb < prev_free_kb ? "fell by " : "rose by ");
+                p = put_u(p, kb < prev_free_kb ? prev_free_kb - kb : kb - prev_free_kb);
+                p = tf_put_str(p, " KB");
+            } else
+                p = tf_put_str(p, "has no earlier value");
+            if (gp[i].lines < PROP_LOG_MAX)
                 lq_push(b);
+            if (kb)
+                prev_free_kb = kb;
             own_kb = 0;
         }
         if (gp[i].lines >= PROP_LOG_MAX)
@@ -218,6 +275,47 @@ static void poll_props(void)
             tf_put_int(p, v);
         } else
             tf_put_str(p, " unreadable");
+        lq_push(b);
+    }
+}
+
+/* Log the menu actions posted since the last call (called from every gate check and every step). */
+static void act_poll(void)
+{
+    while (act_tail != act_head) {
+        unsigned i = act_tail % 8;
+        int code = act_code[i], arg = act_arg[i];
+        act_tail++;
+        char b[100], *p = tf_put_str(b, "menu: ");
+        switch (code) {
+        case ACT_MODE:
+            p = tf_put_str(p, "mode -> ");
+            tf_put_str(p, arg == 'M' ? "Manual" : "Auto");
+            break;
+        case ACT_NOW:
+            p = tf_put_str(p, "develop now, ");
+            p = put_u(p, (unsigned)arg);
+            tf_put_str(p, " waiting");
+            break;
+        case ACT_STOP:
+            p = tf_put_str(p, "stop requested, ");
+            if (arg == 2) {
+                p = tf_put_str(p, "finishing ");
+                tf_put_str(p, cur_name);
+            } else if (arg == 1) {
+                p = tf_put_str(p, "Auto mode: override dropped, worker carries on (");
+                p = tf_put_str(p, cur_name);
+                tf_put_str(p, " running)");
+            } else
+                tf_put_str(p, "nothing running");
+            break;
+        case ACT_IGNORED:
+            tf_put_str(p, "SET ignored: already stopping");
+            break;
+        default:
+            tf_put_str(p, "develop now ignored: nothing waiting");
+            break;
+        }
         lq_push(b);
     }
 }
@@ -253,6 +351,7 @@ static void take_snap(struct tf_dark_snap *s, unsigned now)
 static int eval(struct tf_dark_snap *s)
 {
     unsigned now = now_ms();
+    act_poll();
     poll_props();
     take_snap(s, now);
     int d = tf_dark_decide(s);
@@ -560,6 +659,7 @@ static void develop_one(void)
 
     char sn[13];
     dq_src_name(j, sn);
+    strcpy(cur_name, sn);
     if (tf_dev_out_exists(j)) {         /* a cut between the rename and the queue write: it is done */
         char b[64], *p = tf_put_str(b, "already developed: ");
         tf_put_str(p, sn);
@@ -643,7 +743,16 @@ static void develop_one(void)
     mark_dirty(r == TF_DEV_ABORTED ? "abort" : r == TF_DEV_OK || r == TF_DEV_EXISTS ? "done" : "result");
     if (q->n == 0) {
         run_done = 0;
+        if (force_flag)
+            lq_push("menu: develop now ended, queue empty");
         force_flag = 0;                 /* "Develop now" ends when the queue is empty */
+    }
+    if (stopping) {
+        stopping = 0;
+        char sb[48], *sp = tf_put_str(sb, "menu: stop completed, ");
+        sp = put_u(sp, q->n);
+        tf_put_str(sp, " waiting");
+        lq_push(sb);
     }
 }
 
@@ -670,10 +779,17 @@ int tf_dark_step(void)
             did = 1;
         return did;
     }
-    if (mode_req) {                     /* the menu's Auto/Manual row */
-        mode_req = 0;
-        dq_set_mode(q, q->mode == 'M' ? 'A' : 'M');
-        mark_dirty("mode");
+    if (mode_want) {                    /* the menu's Auto/Manual row */
+        char w = mode_want;
+        mode_want = 0;
+        if (w != q->mode) {
+            dq_set_mode(q, w);
+            mark_dirty("mode");
+        }
+    }
+    if (stopping && !in_dev) {
+        stopping = 0;                   /* nothing is running: nothing to wait for */
+        lq_push("menu: stop completed");
     }
     unsigned code = TF_DS_IDLE;
     if (s.gui_state == 1 && in_seq == 0)

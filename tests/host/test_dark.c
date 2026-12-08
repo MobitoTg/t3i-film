@@ -211,6 +211,7 @@ void plat_task(const char *n, int p, int s, void (*f)(void *), void *a) { (void)
 
 /* read hook: scripts act at the Nth read of a develop (plat_fread is what develop's callbacks call) */
 static int read_calls, read_script_at, read_script_kind;
+static void press_stop_twice(void);
 int plat_fread(void *h, void *b, unsigned n)
 {
     ++read_calls;
@@ -218,9 +219,22 @@ int plat_fread(void *h, void *b, unsigned n)
         if (read_script_kind == 1) g_half = 1;
         if (read_script_kind == 2) g_mode = TF_DARK_GM_PLAY;
         if (read_script_kind == 3) g_mode = 0x10;
+        if (read_script_kind == 4) press_stop_twice();
         read_script_at = 0;
     }
     return read_h(h, b, n);
+}
+#include "../../src/app/dark_text.c"
+static int stop_seen, stop_text_ok;
+static void press_stop_twice(void)
+{
+    struct tf_dark_status s;
+    tf_dark_menu_develop();                                    /* SET on "Stop developing" */
+    tf_dark_status_get(&s);
+    stop_seen = s.stopping && !s.forced;
+    char row[48]; tf_dark_row_develop(&s, row, sizeof row);
+    stop_text_ok = !strncmp(row + 2, "Stopping", 8);
+    tf_dark_menu_develop();                                    /* a second SET while stopping */
 }
 static int rewrite_check(void)
 {
@@ -760,6 +774,55 @@ static void manual_mode_queues_but_develops_only_when_forced(void)
     CHECK_EQ(s.code, TF_DS_IDLE); CHECK_EQ(s.waiting, 0);
 }
 
+static void stop_shows_at_once_finishes_the_photo_and_logs_every_action(void)
+{
+    world();
+    add_photo(1); add_photo(2); add_photo(3);
+    static struct dq x; dq_init(&x); dq_first_enable(&x, "100CANON", 0); dq_set_mode(&x, 'M'); put_queue(&x);
+    tf_dark_boot();
+    for (int i = 0; i < 80; i++) { tf_dark_step(); plat_sleep(250); }
+    CHECK_EQ(q->n, 3);
+    struct tf_dark_status s;
+    tf_dark_menu_develop();                                    /* Develop now: the row follows before the worker runs */
+    tf_dark_status_get(&s);
+    CHECK(s.forced && !s.stopping);
+    stop_seen = stop_text_ok = 0;
+    read_calls = 0; read_script_at = 4; read_script_kind = 4;  /* Stop (twice) at the 4th read, inside the first photo */
+    for (int i = 0; i < 400; i++) { tf_dark_step(); plat_sleep(250); }
+    CHECK(stop_seen && stop_text_ok);
+    CHECK_EQ(q->n, 2);                                         /* the photo in progress finished, nothing after it */
+    CHECK_EQ(files_named("B:/T3IFILM/DEV/"), 1);
+    tf_dark_status_get(&s);
+    CHECK(!s.stopping && !s.forced && s.code == TF_DS_MANUAL);
+    CHECK(logged("menu: develop now, 3 waiting") && logged("menu: stop requested, finishing IMG_0001.JPG"));
+    CHECK(logged("menu: SET ignored: already stopping") && logged("menu: stop completed, 2 waiting"));
+    /* the mode row shows the press at once, the worker saves it between photos */
+    tf_dark_mode_toggle();
+    tf_dark_status_get(&s);
+    CHECK_EQ(s.mode, 'A');
+    tf_dark_mode_toggle();
+    tf_dark_status_get(&s);
+    CHECK_EQ(s.mode, 'M');
+    tf_dark_step();
+    CHECK(logged("menu: mode -> Auto") && logged("menu: mode -> Manual"));
+}
+
+static void a_stop_in_auto_only_drops_the_override_and_nothing_running_is_logged(void)
+{
+    world();
+    add_photo(1); put_initial_queue();
+    tf_dark_boot();
+    tf_dark_menu_develop();                                    /* nothing waiting yet (queue empty before the scan) */
+    tf_dark_step();
+    CHECK(logged("menu: develop now ignored: nothing waiting"));
+    tf_dark_force(1);
+    tf_dark_menu_develop();
+    struct tf_dark_status s; tf_dark_status_get(&s);
+    CHECK(!s.forced && !s.stopping);                           /* idle: nothing to wait for */
+    tf_dark_step();
+    CHECK(logged("menu: stop requested, nothing running"));
+}
+
 static void forced_runs_inside_the_quiet_window_but_not_in_live_view(void)
 {
     world();
@@ -845,6 +908,7 @@ static void our_own_writes_count_until_canon_reports_free_space_again(void)
     run_until(settled, 3000);
     CHECK(find(out_path(2)) >= 0 && find(out_path(3)) >= 0);
     CHECK(logged("own writes since the last free-space delivery"));
+    CHECK(logged("Canon's figure rose by"));                  /* free space jumped up: the delta is in the line */
 }
 
 static void the_battery_guard_pauses_at_low_runs_at_full_and_is_open_when_unknown(void)
@@ -1040,6 +1104,8 @@ int main(void)
     RUN(a_scan_runs_after_a_capture_not_before_and_once_per_burst);
     RUN(the_scan_stops_early_when_canon_gets_busy);
     RUN(manual_mode_queues_but_develops_only_when_forced);
+    RUN(stop_shows_at_once_finishes_the_photo_and_logs_every_action);
+    RUN(a_stop_in_auto_only_drops_the_override_and_nothing_running_is_logged);
     RUN(forced_runs_inside_the_quiet_window_but_not_in_live_view);
     RUN(the_card_guard_holds_the_queue_and_never_the_other_way);
     RUN(an_unknown_card_size_closes_the_guard);

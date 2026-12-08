@@ -102,10 +102,11 @@ int tf_dev_run(void) { dev_runs++; return 0; }
 const char *tf_dev_status(void) { return ""; }
 
 static int dark_inputs, dark_starts, dark_forces, dark_toggles, dark_last_force = -1;
-static struct tf_dark_status fake_dark = { TF_DS_IDLE, 'A', 0, 0, 0, 0, 0, "", "" };
+static struct tf_dark_status fake_dark = { .code = TF_DS_IDLE, .mode = 'A' };
 void tf_dark_input(void) { dark_inputs++; }
 void tf_dark_start(void) { dark_starts++; }
 void tf_dark_status_get(struct tf_dark_status *o) { *o = fake_dark; }
 void tf_dark_force(int on) { dark_forces++; dark_last_force = on; fake_dark.forced = on; }
 void tf_dark_mode_toggle(void) { dark_toggles++; }
+void tf_dark_menu_develop(void) { if (fake_dark.forced) tf_dark_force(0); else if (fake_dark.waiting > 0) tf_dark_force(1); }
 #include "../../src/app/dark_text.c"

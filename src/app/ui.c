@@ -451,13 +451,8 @@ void tf_ui_tick(int gs, int gm, int on)
             draw_status("Working...");
             fb_flush();
             if (row == tf_rcp_count()) {
-                struct tf_dark_status ds;
-                tf_dark_status_get(&ds);
                 show_rcp = 0;
-                if (ds.forced)
-                    tf_dark_force(0);
-                else if (ds.waiting > 0)
-                    tf_dark_force(1);       /* the worker does the work; this task never blocks on it */
+                tf_dark_menu_develop();     /* the worker does the work and the log line; this task never blocks on it */
             } else if (row == tf_rcp_count() + 1) {
                 show_rcp = 0;
                 tf_dark_mode_toggle();

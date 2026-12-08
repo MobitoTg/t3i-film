@@ -33,6 +33,14 @@ void tf_dark_status_line(const struct tf_dark_status *s, char *out, unsigned max
         p = tf_put_str(p, "Darkroom: looking for new photos");
         break;
     case TF_DS_DEVELOP:
+        if (s->stopping) {
+            p = tf_put_str(p, "Stopping: finishing ");
+            p = put_name(p, s->name);
+            p = tf_put_str(p, " (");
+            p = num(p, s->percent);
+            p = tf_put_str(p, "%)");
+            break;
+        }
         p = tf_put_str(p, "Developing ");
         p = num(p, s->index);
         p = tf_put_str(p, " of ");
@@ -77,7 +85,9 @@ void tf_dark_status_line(const struct tf_dark_status *s, char *out, unsigned max
 void tf_dark_row_develop(const struct tf_dark_status *s, char *out, unsigned max)
 {
     char b[48], *p = tf_put_str(b, "  ");
-    if (s->forced)
+    if (s->stopping)
+        tf_put_str(p, "Stopping... (finishing this photo)");
+    else if (s->forced)
         tf_put_str(p, "Stop developing");
     else {
         p = tf_put_str(p, "Develop now (");
@@ -100,7 +110,11 @@ int tf_dark_overlay_line(const struct tf_dark_status *s, int *seen, char *out, u
 {
     char b[48], *p = b;
     out[0] = 0;
-    if (s->code == TF_DS_DEVELOP) {
+    if (s->code == TF_DS_DEVELOP && s->stopping) {
+        p = tf_put_str(p, "Stopping after this photo (");
+        p = num(p, s->percent);
+        tf_put_str(p, "%)");
+    } else if (s->code == TF_DS_DEVELOP) {
         p = tf_put_str(p, "Developing ");
         p = num(p, s->index);
         p = tf_put_str(p, " of ");

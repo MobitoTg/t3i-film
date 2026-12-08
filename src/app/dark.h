@@ -24,12 +24,13 @@ enum {
 struct tf_dark_status {
     unsigned code;              /* TF_DS_ */
     char mode;                  /* 'A' auto, 'M' manual (QUEUE.DAT MODE); 0 before the queue is loaded */
-    int forced;                 /* "Develop now" is on */
+    int forced;                 /* "Develop now" is on (live: follows a menu press at once) */
     unsigned waiting;           /* photos in the queue (the one being developed included) */
     unsigned index, batch;      /* "2 of 5": this run's position and size */
     unsigned percent;           /* pass 2 progress of the current photo */
     char name[13];              /* IMG_9840.JPG while developing */
     char why[32];               /* the reason Canon counts as busy, or the guard that holds the queue */
+    int stopping;               /* Stop was pressed while a photo is developing: it finishes, then the worker waits (live) */
 };
 
 /* Create the worker task. Call once, from tf_run, after the SAFE check (with SAFE no task exists at all). */
@@ -45,8 +46,14 @@ int tf_dark_forced(void);
 /* Copy of the worker's latest published state (a seqlock read: always a consistent snapshot). */
 void tf_dark_status_get(struct tf_dark_status *out);
 
-/* The menu's Auto/Manual row: ask the worker to flip the mode (it owns the queue; it rewrites QUEUE.DAT). */
+/* The menu's Auto/Manual row: ask the worker to flip the mode (it owns the queue; it rewrites QUEUE.DAT). The status
+ * shows the new mode at once; the worker applies and saves it between photos. */
 void tf_dark_mode_toggle(void);
+
+/* SET on the "Develop now" / "Stop developing" row: develop now, or stop. Takes effect in the status at once (a stop in
+ * Manual mode with a photo running shows "stopping" until that photo is finished); a press while stopping is ignored.
+ * Every menu action is logged by the worker with its time. */
+void tf_dark_menu_develop(void);
 
 /* The worker's two halves, public so tests/host can drive them with a fake card and a fake clock. tf_dark_boot: recover and
  * load the queue, sweep stale .PRT files (0, or -1 when the working memory was refused). tf_dark_step: one pass of the loop;

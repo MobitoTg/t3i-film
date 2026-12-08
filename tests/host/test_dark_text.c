@@ -46,6 +46,10 @@ static void the_rows_follow_the_state(void)
     tf_dark_row_mode(&s, r, sizeof r); CHECK(!strcmp(r, "  Darkroom: Auto"));
     s.mode = 'M'; tf_dark_row_mode(&s, r, sizeof r); CHECK(!strcmp(r, "  Darkroom: Manual"));
     s.mode = 0; tf_dark_row_mode(&s, r, sizeof r); CHECK(!strcmp(r, "  Darkroom: Auto"));       /* queue not loaded yet */
+    s.stopping = 1; tf_dark_row_develop(&s, r, sizeof r); CHECK(!strcmp(r, "  Stopping... (finishing this photo)"));
+    s = st(TF_DS_DEVELOP, 3, 1, 3, 40, "IMG_9840.JPG", "", 0, 'M'); s.stopping = 1;
+    char l[96]; tf_dark_status_line(&s, l, sizeof l); CHECK(!strcmp(l, "Stopping: finishing IMG_9840 (40%)"));
+    int seen = 0; tf_dark_overlay_line(&s, &seen, l, sizeof l); CHECK(!strcmp(l, "Stopping after this photo (40%)"));
 }
 
 static void the_overlay_counter_shows_only_while_there_is_something_to_say(void)
