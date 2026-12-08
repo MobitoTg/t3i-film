@@ -3,3 +3,5 @@
 ROM0.BIN
 ROM1.BIN
 *.ROM
+__pycache__/
+*.pyc

@@ -1,6 +1,6 @@
-; Fuji Velvia 50 slide. Flowers in sun: dense saturated color, deep emerald leaves, hard contrast.
+; An ode to Fuji Velvia 50 slide. Flowers in sun: dense saturated color, deep emerald leaves, hard contrast.
 ; Daylight-locked like real slide film, so shade turns cool blue. ec=-1/3 (try -2/3). Not for faces.
-name=Velvia 50
+name=An ode to Velvia 50
 hint=Flowers in full sun. No faces
 base=landscape contrast=3 saturation=3 tone=-1 sharpness=4
 wb=daylight wbs_ba=1 wbs_gm=-2

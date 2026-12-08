@@ -1,6 +1,6 @@
-; Kodak Gold 200. Sunny paths and summer snaps: yellow-golden cast, warm saturated color.
+; An ode to Kodak Gold 200. Sunny paths and summer snaps: yellow-golden cast, warm saturated color.
 ; Fixed 6500K plus amber and green: sunlit scenes glow yellow, shade stays only mildly warm.
-name=Gold 200
+name=An ode to Gold 200
 hint=Sunny paths, lawns, snapshots
 base=standard contrast=1 saturation=2 tone=2 sharpness=3
 wb=kelvin kelvin=6500 wbs_ba=2 wbs_gm=2
