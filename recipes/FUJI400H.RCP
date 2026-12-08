@@ -1,6 +1,6 @@
 ; Fuji Pro 400H. Shade, ferns, greenhouses: airy pastel, mint-cyan greens, rosy skin, very soft.
 ; Expose +1 for the bright overexposed look. If greens turn pink instead of mint, flip wbs_gm to -3.
 name=Fuji 400H
-hint=Shade, ferns, greenhouse. Expose +1
+hint=Shade, ferns, greenhouse
 base=standard contrast=-4 saturation=-1 tone=-2 sharpness=2
 wb=auto wbs_ba=-3 wbs_gm=3

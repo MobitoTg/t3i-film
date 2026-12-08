@@ -14,7 +14,8 @@ static int alloc_ok = 1, blits, saves, restores;
 static int has_boot, has_safe, ticks, mkdirs, texts, logs, screen_up, logs_gui;
 static char last_log[128], last_text[64], gui_log[8][64];
 
-static char text_at_y[PLAT_SCREEN_H][96];   /* the last text drawn with its top at each y */
+static char text_at_y[PLAT_SCREEN_H][96];   /* the last text drawn with its top at each y, */
+static int text_x_at_y[PLAT_SCREEN_H], text_color_at_y[PLAT_SCREEN_H];   /* its x and solid colour */
 static int draw_at[64];  /* value of ticks at each text draw */
 static int gui_state, gui_mode, display_on = 1, props_started, prop_delivered = 1;
 static void (*on_sleep)(int tick);
@@ -67,14 +68,18 @@ void plat_on_button(int (*cb)(int)) { button_cb = cb; }
 const struct tf_font tf_font_title = { 39, 31, 0, 0 }, tf_font_body = { 28, 22, 0, 0 }, tf_font_small = { 20, 16, 0, 0 };
 int tf_draw_text(const struct tf_surface *s, const struct tf_font *f, int x, int y, const char *t, const struct tf_ramp *r)
 {
-    (void)s; (void)f; (void)x; (void)r;
+    (void)s; (void)f;
     if (texts < 64) draw_at[texts] = ticks;
     texts++;
     snprintf(last_text, sizeof last_text, "%s", t);
-    if (y >= 0 && y < PLAT_SCREEN_H)
+    if (y >= 0 && y < PLAT_SCREEN_H) {
         snprintf(text_at_y[y], sizeof text_at_y[y], "%s", t);
+        text_x_at_y[y] = x;
+        text_color_at_y[y] = r->c[3];
+    }
     return (int)strlen(t) * 8;
 }
+int tf_text_width(const struct tf_font *f, const char *t) { (void)f; return (int)strlen(t) * 8; }
 
 void plat_props_start(void) { props_started++; }
 static int fake_mode_prop = -1, fake_lv_prop = -1;      /* -1: Canon has not delivered it */
@@ -96,12 +101,13 @@ static int rcp_picks, rcp_last_pick = -1, rcp_inits, rcp_refreshes;
 static const char *const row_text[3] = { "First row", "Second row", "Third row" };
 void tf_rcp_init(void) { rcp_inits++; }
 void tf_rcp_refresh(void) { rcp_refreshes++; }
-int tf_rcp_count(void) { return 3; }
-void tf_rcp_label(int i, char *out, unsigned max) { snprintf(out, max, "%s", row_text[i]); }
+static int fake_rcp_n = 3;             /* rows, Stock included */
+int tf_rcp_count(void) { return fake_rcp_n; }
+void tf_rcp_label(int i, char *out, unsigned max) { if (i < 3) snprintf(out, max, "%s", row_text[i]); else snprintf(out, max, "Row %d", i); }
 void tf_rcp_pick(int i) { rcp_picks++; rcp_last_pick = i; }
 const char *tf_rcp_status(void) { return ""; }
-static struct tf_recipe fake_rcp[3];   /* rows 1 and 2 are recipes; tests fill in valid and hint */
-const struct tf_recipe *tf_rcp_get(int i) { return i >= 1 && i < 3 ? &fake_rcp[i] : NULL; }
+static struct tf_recipe fake_rcp[16];  /* rows 1 .. fake_rcp_n - 1 are recipes; tests fill in name, valid and hint */
+const struct tf_recipe *tf_rcp_get(int i) { return i >= 1 && i < fake_rcp_n ? &fake_rcp[i] : NULL; }
 static int dev_runs;
 int tf_dev_run(void) { dev_runs++; return 0; }
 const char *tf_dev_status(void) { return ""; }

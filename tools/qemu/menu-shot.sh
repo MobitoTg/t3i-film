@@ -8,7 +8,7 @@
 #                                      stop$MODE.png is the "Stopping..." row, stopped$MODE.png the row after the photo finished
 #                                      (STOP_AT / STOP_END: seconds of the Stop press and of the last shot)
 #   RCP_DIR=recipes DOWNS=3 tools/qemu/menu-shot.sh M   those .RCP files on the card, and that many Downs before the menu
-#                                      shot (default 3): a highlighted recipe row with its hint on the status line
+#                                      shot (default 3): the recipe rows with their hints, one highlighted
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

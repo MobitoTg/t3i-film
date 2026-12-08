@@ -296,82 +296,134 @@ static int status_is(const char *text)
     return !strcmp(text_at_y[STATUS_Y], text);
 }
 
-/* Paint the status strip (and the 2 px either side fb_text's ink may reach) with junk; after a redraw it must all be black. */
-static void soil_status(void)
+static int row_y(int i) { return ROW_Y0 + (i - top) * ROW_STEP; }
+static int hint_y(int i) { return row_y(i) + (ROW_H - tf_font_body.height) / 2 + tf_font_body.ascent - tf_font_small.ascent; }
+
+/* Fill rows a..b with junk; after a redraw each must be one flat colour (the fake font draws no pixels), so nothing
+ * of an earlier hint or highlight can stay behind. */
+static void soil_rows(int a, int b)
 {
-    for (int y = STATUS_Y; y < STATUS_Y + tf_font_small.height; y++)
-        memset(fb + y * PLAT_SCREEN_W + ROW_X - 2, 0xAB, ROW_W + 4);
+    for (int i = a; i <= b; i++)
+        for (int y = row_y(i); y < row_y(i) + ROW_H; y++)
+            memset(fb + y * PLAT_SCREEN_W + ROW_X, 0xAB, ROW_W);
 }
 
-static int status_clean(void)
+static int row_flat(int i, int color)
 {
-    for (int y = STATUS_Y; y < STATUS_Y + tf_font_small.height; y++)
-        for (int x = ROW_X - 2; x < ROW_X + ROW_W + 2; x++)
-            if (fb[y * PLAT_SCREEN_W + x] != PLAT_COLOR_BLACK)
+    for (int y = row_y(i); y < row_y(i) + ROW_H; y++)
+        for (int x = ROW_X; x < ROW_X + ROW_W; x++)
+            if (fb[y * PLAT_SCREEN_W + x] != color)
                 return 0;
     return 1;
 }
 
-static void a_highlighted_recipe_shows_its_hint(void)
+static void set_recipe(int i, const char *name, const char *hint)
+{
+    fake_rcp[i].valid = 1;
+    strcpy(fake_rcp[i].name, name);
+    strcpy(fake_rcp[i].hint, hint);
+}
+
+static void recipe_rows_carry_their_hint(void)
 {
     reset();
     fake_dark = (struct tf_dark_status){ TF_DS_WAITING, 'A', 0, 3, 1, 3, 0, "", "Canon busy", 0, 0 };
     memset(fake_rcp, 0, sizeof fake_rcp);
     memset(text_at_y, 0, sizeof text_at_y);
-    fake_rcp[1].valid = fake_rcp[2].valid = 1;
-    strcpy(fake_rcp[1].hint, "Everyday, people, wandering. Expose +2/3");
-    strcpy(fake_rcp[2].hint, "Short");
+    set_recipe(1, "Portra 400", "Everyday, people, wandering");
+    set_recipe(2, "Gold 200", "Short");
     button_cb(TRASH); tick();
-    CHECK(status_is(0));                                   /* Stock: the darkroom's line */
-    CHECK(!status_is("Short"));                            /* (the check can fail) */
+    /* one column: after "* " + the widest hinted name + 24 px, on the 8 px grid (fake font: 8 px a character) */
+    CHECK_EQ(hint_x, (ROW_X + ROW_PAD + 16 + 80 + HINT_GAP + 7) & ~7);
+    CHECK_EQ(hint_x % 8, 0);
+    CHECK(!strcmp(text_at_y[hint_y(1)], "Everyday, people, wandering"));
+    CHECK(!strcmp(text_at_y[hint_y(2)], "Short"));
+    CHECK_EQ(text_x_at_y[hint_y(1)], hint_x); CHECK_EQ(text_x_at_y[hint_y(2)], hint_x);
+    CHECK_EQ(text_color_at_y[hint_y(1)], 65); CHECK_EQ(text_color_at_y[hint_y(2)], 65);     /* grey: an explanation */
+    CHECK(hint_x + tf_text_width(&tf_font_small, fake_rcp[1].hint) <= ROW_X + ROW_W - ROW_PAD);
+    CHECK(!text_at_y[hint_y(0)][0]);                       /* Stock, Develop now, Darkroom: no hint */
+    CHECK(!text_at_y[hint_y(3)][0]);
+    CHECK(!text_at_y[hint_y(4)][0]);
+    CHECK(status_is(0));                                   /* the status line is the darkroom's, always */
     int b = blits;
-    soil_status();
-    button_cb(PLAT_BTN_DOWN); tick();                      /* row 1 */
-    CHECK(status_is(fake_rcp[1].hint));
-    CHECK(status_clean());
-    CHECK_EQ(blits - b, 1);                                /* rows and status line in one flush: no flicker */
-    soil_status();
-    button_cb(PLAT_BTN_DOWN); tick();                      /* row 2: shorter, the long one's pixels cleared */
-    CHECK(status_is("Short"));
-    CHECK(status_clean());
-    for (int i = 0; i < REFRESH_TICKS; i++) tick();        /* the 500 ms refresh keeps it */
-    CHECK(status_is("Short"));
-    soil_status();
-    button_cb(PLAT_BTN_DOWN); tick();                      /* Develop now: darkroom again */
+    soil_rows(0, 1);
+    button_cb(PLAT_BTN_DOWN); tick();                      /* highlight onto row 1 */
+    CHECK_EQ(blits - b, 1);                                /* one flush: no flicker */
+    CHECK(row_flat(0, PLAT_COLOR_BLACK)); CHECK(row_flat(1, PLAT_COLOR_CYAN));
+    CHECK(!strcmp(text_at_y[hint_y(1)], "Everyday, people, wandering"));
+    CHECK_EQ(text_color_at_y[hint_y(1)], PLAT_COLOR_BLACK);   /* black on the highlight, like the name */
     CHECK(status_is(0));
-    CHECK(status_clean());
-    button_cb(PLAT_BTN_DOWN); tick();                      /* the Darkroom row */
-    CHECK(status_is(0));
+    soil_rows(1, 2);
+    button_cb(PLAT_BTN_DOWN); tick();                      /* highlight off row 1, onto row 2 */
+    CHECK(row_flat(1, PLAT_COLOR_BLACK)); CHECK(row_flat(2, PLAT_COLOR_CYAN));
+    CHECK_EQ(text_color_at_y[hint_y(1)], 65);
+    CHECK_EQ(text_color_at_y[hint_y(2)], PLAT_COLOR_BLACK);
     for (int i = 0; i < REFRESH_TICKS; i++) tick();
     CHECK(status_is(0));
-    button_cb(PLAT_BTN_UP); button_cb(PLAT_BTN_UP); button_cb(PLAT_BTN_UP); tick();   /* back to row 1 in one tick */
-    CHECK(status_is(fake_rcp[1].hint));
-    button_cb(PLAT_BTN_UP); tick();                        /* Stock */
-    CHECK(status_is(0));
-    /* no hint, or an invalid recipe: the darkroom's line */
-    fake_rcp[1].hint[0] = 0;
+    soil_rows(2, 3);
+    button_cb(PLAT_BTN_DOWN); tick();                      /* Develop now */
+    CHECK(row_flat(2, PLAT_COLOR_BLACK)); CHECK(row_flat(3, PLAT_COLOR_CYAN));
+    CHECK_EQ(text_color_at_y[hint_y(2)], 65);
+    /* an invalid recipe shows no hint */
     fake_rcp[2].valid = 0;
-    button_cb(PLAT_BTN_DOWN); tick();
-    CHECK(status_is(0));
-    button_cb(PLAT_BTN_DOWN); tick();
-    CHECK(status_is(0));
-    /* after a pick the recipe layer's line stays as before, hint or not */
-    fake_rcp[2].valid = 1;
-    button_cb(PLAT_BTN_SET); tick();
-    CHECK(status_is(tf_rcp_status()));
+    memset(text_at_y, 0, sizeof text_at_y);
     button_cb(PLAT_BTN_UP); tick();
-    button_cb(PLAT_BTN_DOWN); tick();
+    CHECK(!text_at_y[hint_y(2)][0]);
+    /* after a pick the status line is the recipe layer's, as before */
+    button_cb(PLAT_BTN_UP); button_cb(PLAT_BTN_SET); tick();
     CHECK(status_is(tf_rcp_status()));
-    for (int i = 0; i < REFRESH_TICKS; i++) tick();
-    CHECK(status_is(tf_rcp_status()));
-    button_cb(TRASH); tick();                              /* reopened: Stock, the darkroom's line, hints again */
-    button_cb(TRASH); tick();
-    CHECK(status_is(0));
-    button_cb(PLAT_BTN_DOWN); button_cb(PLAT_BTN_DOWN); tick();
-    CHECK(status_is("Short"));
+    CHECK(!strcmp(text_at_y[hint_y(1)], "Everyday, people, wandering"));
     button_cb(TRASH); tick();
     memset(fake_rcp, 0, sizeof fake_rcp);
     fake_dark = (struct tf_dark_status){ .code = TF_DS_IDLE, .mode = 'A' };
+}
+
+static void hints_follow_their_rows_when_the_list_scrolls(void)
+{
+    reset();
+    memset(fake_rcp, 0, sizeof fake_rcp);
+    fake_rcp_n = 12;                                       /* Stock, 11 recipes, then Develop now and Darkroom: 14 rows */
+    char nm[TF_RCP_NAME_LEN], h[TF_RCP_NAME_LEN];
+    for (int i = 1; i < 12; i++) {
+        snprintf(nm, sizeof nm, "Name %d", i);
+        snprintf(h, sizeof h, "Hint %d", i);
+        set_recipe(i, nm, i == 5 ? "" : h);                /* row 5 has none */
+    }
+    button_cb(TRASH); tick();
+    for (int i = 0; i < 9; i++) button_cb(PLAT_BTN_DOWN);
+    memset(text_at_y, 0, sizeof text_at_y);
+    soil_rows(top, top + ROW_VISIBLE - 1);
+    tick();
+    CHECK_EQ(top, 2);                                      /* scrolled: rows 2..9 */
+    for (int i = top; i < top + ROW_VISIBLE; i++) {
+        snprintf(h, sizeof h, "Hint %d", i);
+        CHECK(!strcmp(text_at_y[hint_y(i)], i == 5 ? "" : h));
+        CHECK(row_flat(i, i == 9 ? PLAT_COLOR_CYAN : PLAT_COLOR_BLACK));
+    }
+    CHECK_EQ(text_color_at_y[hint_y(9)], PLAT_COLOR_BLACK);
+    CHECK_EQ(text_color_at_y[hint_y(8)], 65);
+    for (int i = 0; i < 4; i++) button_cb(PLAT_BTN_DOWN);  /* to the last row: Develop now and Darkroom come into view */
+    memset(text_at_y, 0, sizeof text_at_y);
+    tick();
+    CHECK_EQ(top, 6);
+    CHECK(!text_at_y[hint_y(12)][0]); CHECK(!text_at_y[hint_y(13)][0]);
+    CHECK(!strcmp(text_at_y[hint_y(11)], "Hint 11"));
+    button_cb(TRASH); tick();
+    fake_rcp_n = 3;
+    memset(fake_rcp, 0, sizeof fake_rcp);
+}
+
+static void a_hint_too_wide_is_cut_with_dots(void)
+{
+    char out[TF_RCP_HINT_LEN + 3];
+    fit_text(&tf_font_small, "abcdefghij", 80, out, sizeof out);   /* fake font: 8 px a character */
+    CHECK(!strcmp(out, "abcdefghij"));
+    fit_text(&tf_font_small, "abcdefghij", 79, out, sizeof out);
+    CHECK(!strcmp(out, "abcdef..."));
+    fit_text(&tf_font_small, "abcdefghij", 23, out, sizeof out);
+    CHECK(!strcmp(out, ""));
+    fit_text(&tf_font_small, "abcdefghij", -40, out, sizeof out);
+    CHECK(!strcmp(out, ""));
 }
 
 static void arrows_pass_when_canon_owns_the_screen(void)
@@ -479,7 +531,9 @@ int main(void)
     RUN(panel_redraws_every_500ms_while_open);
     RUN(arrows_are_consumed_only_while_open_and_move_the_row);
     RUN(the_darkroom_rows_follow_the_recipes_and_do_not_block);
-    RUN(a_highlighted_recipe_shows_its_hint);
+    RUN(recipe_rows_carry_their_hint);
+    RUN(hints_follow_their_rows_when_the_list_scrolls);
+    RUN(a_hint_too_wide_is_cut_with_dots);
     RUN(arrows_pass_when_canon_owns_the_screen);
     RUN(suppress_pairs_with_restore_on_every_close_path);
     RUN(no_suppression_without_opening);

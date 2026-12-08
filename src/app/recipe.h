@@ -3,7 +3,7 @@
 
 /* Recipe files, T3IFILM/RECIPES, one .RCP per recipe (architecture section 7): ASCII key=value text. Several pairs may share a
  * line, ';' starts a comment, `name=` takes the rest of its line, and `hint=` (last key on its line) takes the rest of
- * that line: a one-line usage tip shown while the recipe is highlighted in the menu. Keys and enum values ignore case.
+ * that line: a one-line usage tip shown on the recipe's menu row. Keys and enum values ignore case.
  * Unknown keys are ignored. Every key we know is range-checked; one bad value, a repeated key, a stray word,
  * a non-ASCII byte or an inconsistent combination makes the whole recipe invalid, and an invalid recipe is
  * listed but never applied. M3 acts on the L1a fields only: style=*.PST, grain, halation and finish are
@@ -12,9 +12,8 @@
 #define TF_RCP_MAX_BYTES 4096
 #define TF_RCP_NAME_LEN  24
 #define TF_RCP_ERR_LEN   40
-/* Hint text, at most 40 characters: the menu's status line is 640 px wide (720 px screen less two 40 px
- * margins) and the widest glyph of the small font advances 16 px ('%', 'W'), so any 40 printable characters fit
- * on one line. */
+/* Hint text, at most 40 characters (a bound on the stored text, not a layout promise). The menu draws it in the
+ * small font beside the name and cuts it with "..." if a long name leaves too little room. */
 #define TF_RCP_HINT_LEN  41
 
 /* Which fields the file set (bit per field). */
