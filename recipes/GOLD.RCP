@@ -1,4 +1,5 @@
-; Kodak Gold 200 look: warm, golden, nostalgic.
+; Kodak Gold 200. Sunny paths and summer snaps: yellow-golden cast, warm saturated color.
+; Fixed 6500K plus amber and green: sunlit scenes glow yellow, shade stays only mildly warm.
 name=Gold 200
-base=standard contrast=1 saturation=2 tone=3 sharpness=2
-wb=cloudy wbs_ba=5
+base=standard contrast=1 saturation=2 tone=2 sharpness=3
+wb=kelvin kelvin=6500 wbs_ba=2 wbs_gm=2

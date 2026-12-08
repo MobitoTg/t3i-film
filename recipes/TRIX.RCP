@@ -1,3 +1,5 @@
-; Kodak Tri-X 400 look: contrasty black and white.
+; Kodak Tri-X 400 black and white. Backlit leaves, texture, people: punchy contrast, deep blacks.
+; WB shift acts as a yellow-green filter: leaves lighter, sky and red flowers darker. Meter for shadows.
 name=Tri-X 400
 base=monochrome contrast=4 sharpness=5
+wb=daylight wbs_ba=6 wbs_gm=5
