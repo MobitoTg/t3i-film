@@ -1,0 +1,4 @@
+; Fuji Pro 400H look: soft, cool, airy, pastel greens.
+name=Fuji 400H
+base=neutral contrast=-2 saturation=-1 tone=0 sharpness=2
+wb=daylight wbs_ba=-2

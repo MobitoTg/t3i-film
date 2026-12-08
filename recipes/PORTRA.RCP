@@ -1,0 +1,4 @@
+; Kodak Portra 400 look: low contrast, warm skin, gentle greens. Everyday recipe.
+name=Portra 400
+base=portrait contrast=-2 saturation=0 tone=1 sharpness=2
+wb=daylight wbs_ba=2

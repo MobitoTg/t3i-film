@@ -1,0 +1,4 @@
+; Kodak Gold 200 look: warm, golden, nostalgic.
+name=Gold 200
+base=standard contrast=0 saturation=1 tone=2 sharpness=2
+wb=cloudy wbs_ba=3
