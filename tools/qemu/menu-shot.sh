@@ -4,6 +4,9 @@
 # QEMU_DISPLAY_ON=y (qemu-eos never keeps Canon's display on, so the Trash key would pass). Output: build/m5s4/*.png, *.ppm, serial logs.
 #
 #   tools/qemu/menu-shot.sh [MODE]     MODE A (default) or M: the queue's mode; 3 photos wait
+#   STOP=1 tools/qemu/menu-shot.sh M   the Stop sequence instead: Develop now, then Stop while the first photo runs;
+#                                      stop$MODE.png is the "Stopping..." row, stopped$MODE.png the row after the photo finished
+#                                      (STOP_AT / STOP_END: seconds of the Stop press and of the last shot)
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -27,14 +30,27 @@ $FAT put "$img" "$OUT/q.dat" /T3IFILM/QUEUE.DAT
 
 # boot; Trash at 40 s opens the menu, three Downs (clamped on the last row), VRAM dump at 52 s = the menu;
 # Trash again at 54 s closes it, dump at 62 s = the shooting screen with the overlay counter
-rm -f build/qemu-run/menu$MODE.bin build/qemu-run/over$MODE.bin
-tools/qemu/run.sh --boot --display none --sd "$img" --timeout 66 \
-    --mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 47 "sendkey kp_2" --mon-at 48 "sendkey kp_2" \
-    --mon-at 52 "pmemsave 0x2007100 518400 menu$MODE.bin" \
-    --mon-at 54 "sendkey delete" --mon-at 62 "pmemsave 0x2007100 518400 over$MODE.bin" >"$OUT/shot$MODE.serial" 2>&1 || true
-for w in menu over; do
+SHOTS=(--mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 47 "sendkey kp_2" --mon-at 48 "sendkey kp_2"
+       --mon-at 52 "pmemsave 0x2007100 518400 menu$MODE.bin"
+       --mon-at 54 "sendkey delete" --mon-at 62 "pmemsave 0x2007100 518400 over$MODE.bin")
+SHOTNAMES="menu over"
+TMO=66
+if [ "${STOP:-}" = 1 ]; then
+    # no recipe files on the image: row 0 Stock, row 1 Develop now, row 2 Darkroom mode. SET on row 1 starts a develop, the
+    # second SET (STOP_AT) stops it; the third SET, a second later, must change nothing.
+    A=${STOP_AT:-56}; E=${STOP_END:-110}
+    SHOTS=(--mon-at 40 "sendkey delete" --mon-at 46 "sendkey kp_2" --mon-at 48 "sendkey kp_5"
+           --mon-at "$A" "sendkey kp_5" --mon-at "$((A + 1))" "sendkey kp_5"
+           --mon-at "$((A + 3))" "pmemsave 0x2007100 518400 stop$MODE.bin"
+           --mon-at "$E" "pmemsave 0x2007100 518400 stopped$MODE.bin")
+    SHOTNAMES="stop stopped"
+    TMO=$((E + 4))
+fi
+for w in $SHOTNAMES; do rm -f build/qemu-run/$w$MODE.bin; done
+tools/qemu/run.sh --boot --display none --sd "$img" --timeout $TMO "${SHOTS[@]}" >"$OUT/shot$MODE.serial" 2>&1 || true
+for w in $SHOTNAMES; do
     python3 -I tools/qemu/vram2png.py build/qemu-run/$w$MODE.bin "$OUT/$w$MODE.ppm"
     convert "$OUT/$w$MODE.ppm" "$OUT/$w$MODE.png"
 done
 python3 -I tools/fatimg.py get "$img" /T3IFILM/LOG.TXT >"$OUT/LOG$MODE.TXT" || true
-ls -la "$OUT"/menu$MODE.png "$OUT"/over$MODE.png
+for w in $SHOTNAMES; do ls -la "$OUT/$w$MODE.png"; done
